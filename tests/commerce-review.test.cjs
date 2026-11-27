@@ -113,7 +113,7 @@ test('pickup reservations win atomically and late paid events never consume anot
   Object.assign(f.records.get('markets/atlantic'), { capacity: 1, reservedCount: 0, occurrenceDate: base.pickupDate });
   const card = await f.api.createPaymentIntent(base, {});
   const pickup = { ...base, paymentMethod: 'pickup', requestId: 'pickup-capacity-request-1' };
-  const result = await Promise.allSettled([f.api.createPreorder(pickup, {}), f.api.createPreorder({ ...pickup, requestId: 'pickup-capacity-request-2' }, {})]);
+  const result = await Promise.allSettled([f.api.createPaymentIntent({ ...pickup, requestId: 'pickup-capacity-request-1' }, {}), f.api.createPaymentIntent({ ...pickup, requestId: 'pickup-capacity-request-2' }, {})]);
   assert.equal(result.filter(r => r.status === 'fulfilled').length, 1);
   await f.api.processStripeEvent(paidEvent(f, card, 'evt_pickup_won'));
   assert.equal(f.records.get(`orders/${card.orderId}`).status, 'paid_requires_review');
@@ -130,7 +130,7 @@ test('pickup reservations win atomically and late paid events never consume anot
 
 test('rate budgets cap concurrent preorders atomically and do not expose raw identity', async () => {
   const f = fixture();
-  const results = await Promise.allSettled(Array.from({ length: 5 }, (_, i) => f.api.createPreorder({ ...base, paymentMethod: 'pickup', requestId: `concurrent-preorder-${i}-123` }, {})));
+  const results = await Promise.allSettled(Array.from({ length: 5 }, (_, i) => f.api.createPaymentIntent({ ...base, requestId: `concurrent-preorder-${i}-123` }, {})));
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 3);
   assert.equal(results.filter(r => r.status === 'rejected' && r.reason.code === 'resource-exhausted').length, 2);
   const budgets = [...f.records].filter(([k]) => k.startsWith('commerceRateLimits/'));
@@ -153,18 +153,18 @@ test('cutoff rejection is occurrence-bound and malformed schedule never falls ba
     { name: 'Atlantic', timezone: 'America/New_York', pickupDates: ['2026-02-31', base.pickupDate] },
   ]) {
     const f = fixture(); f.records.set('markets/atlantic', schedule);
-    await assert.rejects(f.api.createPreorder({ ...base, paymentMethod: 'pickup' }, {}), /schedule|timezone/i);
+    await assert.rejects(f.api.createPaymentIntent(base, {}), /schedule|timezone/i);
   }
 });
 
 test('customer email is exactly one mailbox; SMTP receives a structured single recipient', async () => {
   for (const customerEmail of ['first@example.com,second@example.com', 'a@example.com;b@example.com', 'Alex <a@example.com>', 'a@b.com\r\nBcc: x@y.com', 'a@@example.com']) {
     const f = fixture();
-    await assert.rejects(f.api.createPreorder({ ...base, customerEmail, paymentMethod: 'pickup' }, {}), /email/i);
+    await assert.rejects(f.api.createPaymentIntent({ ...base, customerEmail }, {}), /email/i);
     assert.equal([...f.records.keys()].filter(k => k.startsWith('orders/')).length, 0);
   }
   const f = fixture();
-  const r = await f.api.createPreorder({ ...base, paymentMethod: 'pickup' }, {});
+  const r = await f.api.createPaymentIntent(base, {});
   await f.api.deliverOrderEmail({ orderId: r.orderId });
   assert.deepEqual(f.mails[0].to, { address: 'alex@example.com' });
 });

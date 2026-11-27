@@ -17,11 +17,14 @@ const checkoutRevision = createCheckoutRevision(() => globalThis.crypto.randomUU
 const stripe = !/^pk_(test|live)_/.test(STRIPE_PUBLISHABLE_KEY || '') || /YOUR_|PLACEHOLDER/i.test(STRIPE_PUBLISHABLE_KEY) || typeof Stripe !== 'function' ? null : Stripe(STRIPE_PUBLISHABLE_KEY);
 
 function selectedPaymentMethod() {
-  return document.querySelector('input[name="payment-method"]:checked')?.value || '';
+  return 'online';
 }
 // Read the checked state, not the editable value attribute; legacy default is market.
 function selectedPickupType() {
   return document.getElementById('pickup-type-monthly')?.checked === true ? 'monthly' : 'market';
+}
+function monthlySelectionIsForged() {
+  return document.getElementById('pickup-type-monthly')?.checked === true;
 }
 function fulfillmentDetails() {
   return { fulfillmentMethod: FULFILLMENT_METHODS.MARKET_PICKUP, pickupType: selectedPickupType(), marketId: document.getElementById('market-select')?.value || '', pickupDate: document.getElementById('pickup-date')?.value || '' };
@@ -30,7 +33,7 @@ function paymentPayload() {
   return { cart: { ...cart }, customerName: document.getElementById('customer-name').value.trim(), customerEmail: document.getElementById('customer-email').value.trim(), ...fulfillmentDetails() };
 }
 function currentAttempt(attempt) {
-  return selectedPaymentMethod() === 'online' && checkoutRevision.isCurrent(attempt) && attempt.signature === JSON.stringify(paymentPayload());
+  return !monthlySelectionIsForged() && selectedPaymentMethod() === 'online' && checkoutRevision.isCurrent(attempt) && attempt.signature === JSON.stringify(paymentPayload());
 }
 function invalidateCheckout() {
   checkoutRevision.invalidate();
@@ -61,14 +64,10 @@ function setLoading(isLoading) {
   submitting = isLoading;
   const configured = isOrderingConfigured();
   const online = selectedPaymentMethod() === 'online';
-  const pickupButton = document.getElementById('pay-at-pickup-button');
   const onlineButton = document.getElementById('checkout-button');
-  pickupButton.disabled = isLoading || !configured || online;
-  pickupButton.hidden = online;
   onlineButton.disabled = isLoading || !stripe || !configured || !online;
   onlineButton.hidden = !online;
-  if (configured) pickupButton.removeAttribute('aria-describedby');
-  document.getElementById('payment-online').disabled = !stripe || !configured;
+  document.getElementById('pickup-type-monthly').disabled = true;
 }
 function canSubmitOrder() {
   if (isOrderingConfigured()) return true;
@@ -115,6 +114,7 @@ function updatePickupDate() {
   if (market && select.disabled) showMessage('This market has no available pickup date. Choose another listed market or contact us.');
 }
 async function preparePaymentElement() {
+  if (monthlySelectionIsForged()) { showMessage('Monthly pickup is not available. No order was created.'); return false; }
   if (!stripe || selectedPaymentMethod() !== 'online' || !canSubmitOrder()) return false;
   if (elements) return Boolean(preparedPayment && currentAttempt(preparedPayment.attempt));
   if (setupPending) return false;
@@ -143,30 +143,17 @@ async function preparePaymentElement() {
     return false;
   } finally { if (setupPending === attempt) setupPending = null; }
 }
-async function handlePayAtPickup() {
-  if (submitting || selectedPaymentMethod() !== 'pickup' || !canSubmitOrder()) return;
-  const errors = validateOrderDetails();
-  if (errors.length) { showMessage(errors.join(' ')); return; }
-  const snapshot = JSON.stringify(paymentPayload());
-  setLoading(true);
-  try {
-    const savedOrder = await checkout(createDetailedOrder('pickup', 'pending'));
-    if (savedOrder && snapshot === JSON.stringify(paymentPayload())) handleClearCart();
-  } finally { setLoading(false); }
-}
 async function handleOrderSubmit(event) {
   event.preventDefault();
+  if (monthlySelectionIsForged()) { showMessage('Monthly pickup is not available. No order was created.'); return; }
   if (submitting || !canSubmitOrder()) return;
-  if (selectedPaymentMethod() === 'pickup') { await handlePayAtPickup(); return; }
-  if (selectedPaymentMethod() !== 'online') { showMessage('Choose how you would like to pay.'); return; }
   const errors = validateOrderDetails();
   if (errors.length) { showMessage(errors.join(' ')); return; }
-  if (!stripe) { showMessage('Online payment is not configured. Choose Pay at Pickup or contact us.'); return; }
+  if (!stripe) { showMessage('Secure online checkout is not configured. No order or payment was submitted.'); return; }
   if (!elements || !preparedPayment || !currentAttempt(preparedPayment.attempt)) {
     resetPaymentElement();
     setLoading(true);
     try { await preparePaymentElement(); } finally { setLoading(false); }
-    // Mounting fields never authorizes a charge.
     return;
   }
   const payment = preparedPayment;
@@ -176,11 +163,10 @@ async function handleOrderSubmit(event) {
     const href = new URL(receiptHref(payment.receipt), window.location.origin).href;
     const { error } = await stripe.confirmPayment({ elements: confirmingElements, confirmParams: { return_url: new URL(`./receipt.html#${new URLSearchParams({ order: payment.receipt.orderId })}`, window.location.origin).href }, redirect: 'if_required' });
     if (!currentAttempt(payment.attempt)) return;
-    if (error) { showMessage('Payment could not be completed. Check your payment details or open your private receipt before trying again.'); return; }
-    // Only the server webhook establishes paid status; retain the cart meanwhile.
+    if (error) { showMessage('Payment could not be completed. Open your private receipt or contact us.'); return; }
     window.location.href = href;
   } catch {
-    if (currentAttempt(payment.attempt)) showMessage('Payment status could not be checked. Open your private receipt or contact us before trying another payment.');
+    if (currentAttempt(payment.attempt)) showMessage('Payment status could not be checked. Open your private receipt or contact us before retrying.');
   } finally { setLoading(false); }
 }
 function updateCartUI() {
@@ -221,9 +207,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateCartUI();
   } catch { console.error('Error initializing storefront.'); showMessage('Could not load store data. Please try again later.'); }
   document.getElementById('order-form').addEventListener('submit', handleOrderSubmit);
-  document.getElementById('pay-at-pickup-button').addEventListener('click', handlePayAtPickup);
   document.getElementById('clear-cart-button').addEventListener('click', handleClearCart);
-  document.querySelectorAll('input[name="payment-method"]').forEach(input => input.addEventListener('change', syncFulfillmentUI));
   const invalidateForm = event => {
     if (document.getElementById('payment-element').contains(event?.target)) return;
     invalidateCheckout();

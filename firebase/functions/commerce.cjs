@@ -428,6 +428,9 @@ module.exports = function commerce({
           error("permission-denied", "Invalid or expired request capability.");
         return { order: existing.data(), receiptToken: data.receiptToken };
       }
+      // Retire pay-at-pickup creation; capability-proven historical retries above remain available.
+      if (preorder)
+        error("failed-precondition", "Pay-at-pickup is retired; new orders require prepaid card checkout.");
       // Retain capability-proven historical retries above, but never open new delivery/special work.
       if (input.fulfillmentMethod !== "market_pickup")
         error("failed-precondition", "New orders are available for market pickup only.");
