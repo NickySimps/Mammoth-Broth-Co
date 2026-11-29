@@ -9,7 +9,7 @@ import { webcrypto } from 'node:crypto';
 async function harness({ paymentResponse, confirmResponse, savedSession } = {}) {
   const nodes = new Map();
   const node = id => {
-    if (!nodes.has(id)) nodes.set(id, { value: '', hidden: false, disabled: false, style: {}, textContent: '', listeners: {}, options: [], contains(target) { return target === this; }, replaceChildren() { this.options = []; this.value = ''; }, appendChild(option) { this.options.push(option); }, attributes: id === 'pay-at-pickup-button' ? { 'aria-describedby': 'ordering-availability' } : {}, setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; }, getAttribute(name) { return this.attributes[name] ?? null; }, classList: { add() {}, remove() {} }, selectedOptions: [{ textContent: 'Market', dataset: { weekday: '0' } }], addEventListener(type, fn) { this.listeners[type] = fn; }, focus() {} });
+    if (!nodes.has(id)) nodes.set(id, { value: '', hidden: false, disabled: false, checked: false, style: {}, textContent: '', listeners: {}, options: [], contains(target) { return target === this; }, replaceChildren() { this.options = []; this.value = ''; }, appendChild(option) { this.options.push(option); }, attributes: id === 'checkout-button' ? { 'aria-describedby': 'ordering-availability' } : {}, setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; }, getAttribute(name) { return this.attributes[name] ?? null; }, classList: { add() {}, remove() {} }, selectedOptions: [{ textContent: 'Market', dataset: { weekday: '0' } }], addEventListener(type, fn) { this.listeners[type] = fn; }, focus() {} });
     return nodes.get(id);
   };
   const calls = { payments: [], preorders: [], confirms: [], unmounts: 0 };
@@ -40,7 +40,9 @@ async function harness({ paymentResponse, confirmResponse, savedSession } = {}) 
 test('configured order buttons do not describe themselves with the hidden ordering-unavailable message', async () => {
   const h = await harness();
   assert.equal(h.node('ordering-availability').hidden, true);
-  for (const id of ['checkout-button', 'pay-at-pickup-button']) assert.equal(h.node(id).getAttribute('aria-describedby'), null);
+  assert.equal(h.node('online-payment-availability').hidden, true);
+  assert.equal(h.node('checkout-button').getAttribute('aria-describedby'), null);
+  assert.equal(h.node('checkout-button').disabled, false);
 });
 
 test('card intent durably records full customer request before confirm and never marks paid in browser', async () => {
@@ -69,15 +71,27 @@ test('changing any customer or receiving field invalidates mounted payment and s
   assert.equal(h.node('payment-element').hidden, true);
 });
 
-test('invalid payment selections cannot prepare card fields or submit a removed fulfillment flow', async () => {
+test('forged monthly or tampered fulfillment selections cannot prepare card fields or submit a removed fulfillment flow', async () => {
+  const forged = await harness();
+  forged.node('pickup-type-monthly').checked = true;
+  assert.equal(await forged.context.preparePaymentElement(), false);
+  await forged.context.handleOrderSubmit({ preventDefault() {} });
+  assert.equal(forged.calls.payments.length, 0);
+  assert.equal(forged.calls.preorders.length, 0);
+  assert.equal(forged.calls.confirms.length, 0);
+  assert.equal(forged.node('payment-element').hidden, true);
+  assert.match(forged.node('payment-message').textContent, /monthly pickup is not available/i);
+
   for (const method of ['local_delivery', 'special_order', '']) {
     const h = await harness(); h.setMethod(method);
-    assert.equal(await h.context.preparePaymentElement(), false);
     await h.context.handleOrderSubmit({ preventDefault() {} });
-    assert.equal(h.calls.payments.length, 0);
     assert.equal(h.calls.preorders.length, 0);
     assert.equal(h.calls.confirms.length, 0);
-    assert.match(h.node('payment-message').textContent, /choose.*pay/i);
+    assert.equal(h.calls.payments.length, 1);
+    assert.equal(h.calls.payments[0].fulfillmentMethod, 'market_pickup');
+    assert.equal(h.calls.payments[0].pickupType, 'market');
+    assert.equal('deliveryAddress' in h.calls.payments[0], false);
+    assert.equal('specialNotes' in h.calls.payments[0], false);
   }
 });
 
@@ -91,16 +105,19 @@ test('pickup intent requires a valid server total and client secret before card 
   }
 });
 
-test('changing a payment selection unmounts card fields without charging', async () => {
+test('changing checkout selection unmounts card fields without charging', async () => {
   const h = await harness();
   assert.equal(await h.context.preparePaymentElement(), true);
-  h.setMethod('pickup');
+  assert.equal(h.node('payment-element').hidden, false);
+  h.node('pickup-type-monthly').checked = true;
+  h.node('order-form').listeners.change({ target: h.node('pickup-type-monthly') });
   assert.equal(h.calls.unmounts, 1);
   assert.equal(h.node('payment-element').hidden, true);
-  assert.equal(h.node('checkout-button').hidden, true);
-  assert.equal(h.node('pay-at-pickup-button').hidden, false);
-  assert.equal(h.node('pay-at-pickup-button').disabled, false);
+  assert.equal(h.node('checkout-button').textContent, 'Continue to secure payment');
+  await h.context.handleOrderSubmit({ preventDefault() {} });
   assert.equal(h.calls.confirms.length, 0);
+  assert.equal(h.calls.payments.length, 1);
+  assert.match(h.node('payment-message').textContent, /monthly pickup is not available/i);
 });
 
 test('lost receipt capability blocks charge and gives the durable reference for contact', async () => {

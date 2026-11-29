@@ -6,11 +6,12 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import { createRequire } from 'node:module';
-const { fixture, base } = createRequire(import.meta.url)('./commerce-fixture.cjs');
+const seedHistoricalPickup = createRequire(import.meta.url)('./seed-historical-pickup.cjs');
+const { fixture } = createRequire(import.meta.url)('./commerce-fixture.cjs');
 const staffAdmin = { auth: { uid: 'staff', token: { admin: true } } };
 async function backend() {
   const f = fixture();
-  const result = await f.api.createPreorder({ ...base, paymentMethod: 'pickup' });
+  const result = seedHistoricalPickup(f);
   const path = `orders/${result.orderId}`;
   return { ...f, id: result.orderId, path, read: () => ({ ...structuredClone(f.records.get(path)), id: result.orderId }) };
 }

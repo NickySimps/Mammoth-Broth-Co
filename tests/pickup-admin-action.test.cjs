@@ -1,3 +1,4 @@
+const seedHistoricalPickup = require('./seed-historical-pickup.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { load } = require('./commerce-vm-fixture.cjs');
@@ -9,7 +10,7 @@ const auditEntries = f => [...f.records].filter(([key]) => key.startsWith('picku
 
 async function pending() {
   const f = fixture();
-  const r = await f.api.createPreorder({ ...base, paymentMethod: 'pickup' });
+  const r = await seedHistoricalPickup(f);
   const request = { orderId: r.orderId, operationId, action: 'record_payment', expectedRevision: 0, expectedTotalAmount: 2500, expectedCurrency: 'usd' };
   // The general order revision may advance independently; pickup actions use their own ledger revision.
   f.records.get(`orders/${r.orderId}`).revision = 17;
@@ -27,7 +28,7 @@ test('callable is exported without provider/mail credentials and authorizes befo
     await assert.rejects(f.handlers.recordMarketPickupAction(null, context), e => e.code === 'permission-denied');
   }
   assert.equal(reads, 0);
-  const r = await f.handlers.createPreorder({ ...base, paymentMethod: 'pickup' });
+  const r = await seedHistoricalPickup(f);
   const result = await f.handlers.recordMarketPickupAction({ orderId: r.orderId, operationId, action: 'record_payment_and_collection', expectedRevision: 0, expectedTotalAmount: 2500, expectedCurrency: 'usd' }, admin);
   assert.equal(result.fulfillmentStatus, 'collected');
   assert.equal(f.payments.length + f.sessions.length + f.mails.length, 0);

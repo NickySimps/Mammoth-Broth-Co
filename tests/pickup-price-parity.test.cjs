@@ -87,7 +87,15 @@ for (const [catalogIndex, products] of catalogs.entries()) {
             assert.notEqual(key, 'settings/promotions', 'New pricing cannot depend on settings reads');
             return read(key);
           };
-          const result = await f.api[method]({ ...base, cart, paymentMethod: 'pickup',
+          if (method === 'createPreorder') {
+            const beforeRecords = structuredClone([...f.records]);
+            await assert.rejects(f.api.createPreorder({ ...base, cart, paymentMethod: 'pickup' }), /pay-at-pickup is retired/i);
+            assert.deepEqual([...f.records], beforeRecords);
+            assert.equal(f.payments.length + f.sessions.length, 0);
+            comparisons++;
+            continue;
+          }
+          const result = await f.api[method]({ ...base, cart, paymentMethod: 'online',
             subtotal: 1, totalAmount: 1, discountAmount: 999999 });
           const order = f.records.get(`orders/${result.orderId}`);
           const label = JSON.stringify({ cart, setting, method, catalogIndex });
@@ -97,19 +105,14 @@ for (const [catalogIndex, products] of catalogs.entries()) {
           assert.equal(order.deliveryFee, 0, label);
           assert.equal(order.deliveryDate, null, label);
           assert.deepEqual(sortedItems(order.items), sortedItems(display.items), label);
-          if (method === 'createPaymentIntent') {
-            assert.equal(f.payments.length, 1, label);
-            assert.equal(f.payments[0].p.amount, display.total, label);
-          } else {
-            assert.equal(f.payments.length, 0, label);
-            assert.equal(order.status, 'pending', label);
-          }
+          assert.equal(f.payments.length, 1, label);
+          assert.equal(f.payments[0].p.amount, display.total, label);
           comparisons++;
         }
         assert.equal(JSON.stringify({ cart, catalog, promotion }), before, 'Inputs remain immutable');
       }
     }
     assert.equal(comparisons, mixes.length * settings.length * 2);
-    t.diagnostic(`${comparisons} exact persisted-order/client comparisons; offline fixture only`);
+    t.diagnostic(`${comparisons} prepaid pricing and retired-payment rejection checks; offline fixture only`);
   });
 }

@@ -21,8 +21,15 @@ test("malformed legacy bundle drafts cannot alter fixed six-jar pickup prices on
       const f = fixture();
       catalog(f);
       f.records.set("settings/promotions", promotion);
+      if (method === 'createPreorder') {
+        const before = structuredClone([...f.records]);
+        await assert.rejects(f.api.createPreorder({ ...base, paymentMethod: 'pickup' }), /pay-at-pickup is retired/i);
+        assert.deepEqual([...f.records], before);
+        assert.equal(f.payments.length, 0);
+        continue;
+      }
       const { orderId } = await f.api[method]({ ...base,
-        cart: { prod_beef: 2, prod_chicken: 2, mushroom: 2 }, paymentMethod: "pickup" });
+        cart: { prod_beef: 2, prod_chicken: 2, mushroom: 2 }, paymentMethod: "online" });
       const order = f.records.get(`orders/${orderId}`);
       assert.equal(order.subtotal, 15000);
       assert.equal(order.discountAmount, 2000);
@@ -49,7 +56,7 @@ test("fixed six-jar boundaries count mushroom but discount only canonical beef/c
       const f = fixture(); catalog(f);
       if (promotion === undefined) f.records.delete("settings/promotions");
       else f.records.set("settings/promotions", promotion);
-      const { orderId } = await f.api.createPreorder({ ...base, cart, paymentMethod: "pickup" });
+      const { orderId } = await f.api.createPaymentIntent({ ...base, cart, paymentMethod: "online" });
       const order = f.records.get(`orders/${orderId}`);
       assert.equal(order.totalAmount, expected);
       assert.ok(order.discountAmount >= 0);
@@ -59,7 +66,7 @@ test("fixed six-jar boundaries count mushroom but discount only canonical beef/c
   }
   const f = fixture(); catalog(f);
   f.records.get("products/prod_beef").priceCents = 1500;
-  const { orderId } = await f.api.createPreorder({ ...base, cart: { prod_beef: 6 }, paymentMethod: "pickup" });
+  const { orderId } = await f.api.createPaymentIntent({ ...base, cart: { prod_beef: 6 }, paymentMethod: "online" });
   assert.equal(f.records.get(`orders/${orderId}`).totalAmount, 9000, "offer never raises catalog price");
 });
 
@@ -68,8 +75,8 @@ test("unsupported catalog products reject before order, budget, capacity or prov
     const f = fixture();
     f.records.set("products/tea", { name: "Herbal Tea", priceCents: 900 });
     const before = structuredClone([...f.records]);
-    await assert.rejects(f.api[method]({ ...base, cart: { mushroom: 4, tea: 1 }, paymentMethod: "pickup" }),
-      e => e.code === "failed-precondition" && /unsupported catalog/i.test(e.message));
+    await assert.rejects(f.api[method]({ ...base, cart: { mushroom: 4, tea: 1 }, paymentMethod: method === "createPreorder" ? "pickup" : "online" }),
+      e => e.code === "failed-precondition" && (method === "createPreorder" ? /pay-at-pickup is retired/i : /unsupported catalog/i).test(e.message));
     assert.deepEqual([...f.records], before);
     assert.equal(f.payments.length, 0);
     assert.equal(f.sessions.length, 0);

@@ -30,6 +30,62 @@ function historical(f, fulfillmentMethod = 'local_delivery', paymentMethod = 'st
   f.records.set(`orders/${orderId}`, order);
   return { orderId, order, payload: { ...input, receiptToken: base.receiptToken } };
 }
+function seedHistoricalPickup(f, { cart = base.cart, customerUid = null, requestId = base.requestId, ...extra } = {}) {
+  const entries = Object.entries(cart).sort(([a], [b]) => a.localeCompare(b));
+  const input = {
+    requestId,
+    cart: Object.fromEntries(entries),
+    customerName: base.customerName,
+    customerEmail: base.customerEmail.toLowerCase(),
+    customerUid,
+    fulfillmentMethod: 'market_pickup',
+    marketId: base.marketId,
+    pickupDate: base.pickupDate,
+    specialNotes: '',
+    deliveryAddress: null,
+    paymentMethod: 'pickup',
+  };
+  const orderId = digest(input.requestId);
+  const items = entries.map(([productId, quantity]) => {
+    const product = f.records.get(`products/${productId}`) || { name: productId, priceCents: 2500 };
+    const price = product.priceCents ?? product.price;
+    return { productId, name: product.name, price, quantity, itemTotal: price * quantity };
+  });
+  const subtotal = items.reduce((s, i) => s + i.itemTotal, 0);
+  const jarCount = items.reduce((s, i) => s + i.quantity, 0);
+  const discountAmount = jarCount >= 6
+    ? items.reduce((s, i) => s + (['prod_beef', 'prod_chicken'].includes(i.productId) ? Math.max(0, i.price - 2000) * i.quantity : 0), 0)
+    : 0;
+  const totalAmount = subtotal - discountAmount;
+  const order = {
+    ...input,
+    items,
+    subtotal,
+    discountAmount,
+    deliveryFee: 0,
+    deliveryDate: null,
+    totalAmount,
+    currency: 'usd',
+    marketName: f.records.get(`markets/${input.marketId}`)?.name || 'Atlantic',
+    fingerprint: digest(stable(input)),
+    orderName: `Mammoth-${orderId.slice(0, 8)}`,
+    status: 'pending',
+    paymentIntentId: null,
+    paymentBinding: 'd'.repeat(64),
+    receiptTokenHash: digest(base.receiptToken),
+    receiptExpiresAt: Date.parse('2026-11-21T12:00:00Z'),
+    receiptRevoked: false,
+    createdAt: Date.parse('2026-10-21T12:00:00Z'),
+    emailState: 'pending',
+    emailVersion: 1,
+    emailSentVersion: 0,
+    emailCustomerSentVersion: 0,
+    emailOperationsSentVersion: 0,
+    ...extra,
+  };
+  f.records.set(`orders/${orderId}`, order);
+  return { orderId, order, payload: { ...base, requestId, cart: input.cart, paymentMethod: 'pickup' } };
+}
 
 test('historical delivery without bound intent cannot start new provider work', async () => {
   const f = setup();
@@ -72,15 +128,20 @@ test('six total mixed jars discounts only trusted beef/chicken IDs to $20; mushr
 test('explicit market schedules accept only the next future disclosed date in the market timezone', async () => {
   const f = setup();
   Object.assign(f.records.get('markets/atlantic'), { pickupDates: ['2026-11-01', '2026-10-25', '2026-10-18'] });
-  await assert.rejects(f.api.createPreorder({ ...base, pickupDate: '2026-11-01', paymentMethod: 'pickup' }), /next|occurrence/i);
+  await assert.rejects(f.api.createPaymentIntent({ ...base, pickupDate: '2026-11-01' }), /next|occurrence/i);
   assert.equal(orderCount(f), 0);
-  await f.api.createPreorder({ ...base, paymentMethod: 'pickup' });
+  assert.equal(f.payments.length, 0);
+  await f.api.createPaymentIntent(base);
+  assert.equal(f.payments.length, 1);
   const local = setup();
   local.setNow('2026-10-25T02:00:00Z'); // Still Saturday in New York.
-  await local.api.createPreorder({ ...base, paymentMethod: 'pickup' });
+  await local.api.createPaymentIntent(base);
+  assert.equal(local.payments.length, 1);
   const sameDay = setup();
   sameDay.setNow('2026-10-25T04:00:00Z');
-  await assert.rejects(sameDay.api.createPreorder({ ...base, paymentMethod: 'pickup' }), /future/i);
+  await assert.rejects(sameDay.api.createPaymentIntent(base), /future/i);
+  assert.equal(orderCount(sameDay), 0);
+  assert.equal(sameDay.payments.length, 0);
 });
 
 test('new delivery and special requests fail closed before persistence or provider work', async () => {
@@ -127,7 +188,7 @@ test('retained public delivery quote callable refuses every payload before polic
   }
 });
 
-test('new orders ignore missing, disabled, malformed and unreadable promotion settings for both payment choices', async () => {
+test('new orders ignore missing, disabled, malformed and unreadable promotion settings and retire pay-at-pickup', async () => {
   const policies = [undefined, null, [], false, 'true', {}, { brothBundleEnabled: false },
     { brothBundleEnabled: 'false', bundleMinimum: '6', bundlePriceCents: '2000' },
     { brothBundleEnabled: true, bundleMinimum: 1, bundlePriceCents: 1 },
@@ -144,15 +205,23 @@ test('new orders ignore missing, disabled, malformed and unreadable promotion se
         assert.notEqual(key, 'settings/promotions', 'Fixed pickup pricing must not depend on mutable settings');
         return read(key);
       };
-      const result = await f.api[method]({ ...base, paymentMethod: 'pickup',
+      if (method === 'createPreorder') {
+        await assert.rejects(f.api.createPreorder({ ...base, paymentMethod: 'pickup',
+          cart: { prod_beef: 3, prod_chicken: 2, mushroom: 1 }, discountAmount: 999999, totalAmount: 1 }),
+          e => e.code === 'failed-precondition' && /pay-at-pickup is retired/i.test(e.message));
+        assert.equal(orderCount(f), 0);
+        assert.equal(f.payments.length, 0);
+        continue;
+      }
+      const result = await f.api.createPaymentIntent({ ...base,
         cart: { prod_beef: 3, prod_chicken: 2, mushroom: 1 }, discountAmount: 999999, totalAmount: 1 });
       const order = f.records.get(`orders/${result.orderId}`);
       assert.equal(order.subtotal, 16500);
       assert.equal(order.discountAmount, 2500);
       assert.equal(order.totalAmount, 14000);
       assert.equal(order.items.find(i => i.productId === 'mushroom').price, 4000);
-      assert.equal(f.payments.length, method === 'createPaymentIntent' ? 1 : 0);
-      if (f.payments.length) assert.equal(f.payments[0].p.amount, 14000);
+      assert.equal(f.payments.length, 1);
+      assert.equal(f.payments[0].p.amount, 14000);
     }
   }
 });
@@ -160,9 +229,17 @@ test('new orders ignore missing, disabled, malformed and unreadable promotion se
 test('bundled pickup replay preserves stored pricing snapshots after settings and catalog changes', async () => {
   for (const method of ['createPreorder', 'createPaymentIntent']) {
     const f = setup();
-    const payload = { ...base, paymentMethod: 'pickup', cart: { prod_beef: 5, mushroom: 1 } };
-    const result = await f.api[method](payload);
-    const before = structuredClone(f.records.get(`orders/${result.orderId}`));
+    let orderId;
+    let payload;
+    if (method === 'createPreorder') {
+      const seeded = seedHistoricalPickup(f, { cart: { prod_beef: 5, mushroom: 1 } });
+      orderId = seeded.orderId;
+      payload = seeded.payload;
+    } else {
+      payload = { ...base, cart: { prod_beef: 5, mushroom: 1 } };
+      orderId = (await f.api.createPaymentIntent(payload)).orderId;
+    }
+    const before = structuredClone(f.records.get(`orders/${orderId}`));
     f.records.set('settings/promotions', { brothBundleEnabled: false, bundlePriceCents: 1 });
     f.records.delete('products/prod_beef');
     f.records.get('products/mushroom').priceCents = 1;
@@ -172,8 +249,8 @@ test('bundled pickup replay preserves stored pricing snapshots after settings an
       return read(key);
     };
     await f.api[method](payload);
-    assert.deepEqual(f.records.get(`orders/${result.orderId}`), before);
-    const receipt = await f.api.getGuestReceipt({ orderId: result.orderId, token: base.receiptToken });
+    assert.deepEqual(f.records.get(`orders/${orderId}`), before);
+    const receipt = await f.api.getGuestReceipt({ orderId, token: base.receiptToken });
     assert.equal(receipt.totalAmount, 14000);
     assert.equal(receipt.discountAmount, 2500);
     assert.equal(f.payments.length, method === 'createPaymentIntent' ? 1 : 0);
@@ -188,11 +265,18 @@ function paidEvent(orderId, order, id = 'evt_pickup') {
   } } };
 }
 
-test('pay at market persists pending/unpaid mixed bundle, reserves once and refuses forged payment', async () => {
+test('new pay at market is retired; historical pay-at-market replay preserves bundle, capacity and refuses forged payment', async () => {
   const f = setup();
   Object.assign(f.records.get('markets/atlantic'), { capacity: 1, occurrenceDate: base.pickupDate, reservedCount: 0 });
   const payload = { ...base, cart: { prod_beef: 5, mushroom: 1 }, paymentMethod: 'pickup', status: 'paid', totalAmount: 1 };
+  await assert.rejects(f.api.createPreorder(payload), e => e.code === 'failed-precondition' && /pay-at-pickup is retired/i.test(e.message));
+  assert.equal(orderCount(f), 0);
+  assert.equal(f.records.get('markets/atlantic').reservedCount, 0);
+  assert.equal(f.payments.length, 0);
+  Object.assign(f.records.get('markets/atlantic'), { reservedCount: 1 });
+  const seeded = seedHistoricalPickup(f, { cart: { prod_beef: 5, mushroom: 1 } });
   const r = await f.api.createPreorder(payload);
+  assert.equal(r.orderId, seeded.orderId);
   assert.equal(r.marketName, 'Atlantic', 'confirmation must use the market name from the server-owned market record');
   assert.equal(r.pickupDate, base.pickupDate, 'confirmation must use the server-accepted pickup date');
   const o = f.records.get(`orders/${r.orderId}`);
@@ -205,7 +289,8 @@ test('pay at market persists pending/unpaid mixed bundle, reserves once and refu
   assert.equal(f.records.get('markets/atlantic').reservedCount, 1);
   await f.api.createPreorder(payload);
   assert.equal(f.records.get('markets/atlantic').reservedCount, 1);
-  await assert.rejects(f.api.createPreorder({ ...payload, requestId: 'second-request-123456' }), /full/i);
+  await assert.rejects(f.api.createPreorder({ ...payload, requestId: 'second-request-123456' }), /pay-at-pickup is retired/i);
+  await assert.rejects(f.api.createPaymentIntent({ ...base, cart: { prod_beef: 5, mushroom: 1 }, requestId: 'second-request-123456' }), /full/i);
   await assert.rejects(f.api.createPreorder({ ...payload, paymentIntentId: 'pi_forged' }), /payment/i);
   await assert.rejects(f.api.processStripeEvent(paidEvent(r.orderId, o)), /state/i);
   assert.equal(f.records.get(`orders/${r.orderId}`).status, 'pending');
@@ -304,22 +389,38 @@ test('historical unpaid special order keeps authorized replay and frozen owner c
 });
 
 test('pickup idempotency freezes cart, customer identity, date and payment choice without repricing', async () => {
-  const f = setup();
-  const payload = { ...base, paymentMethod: 'pickup' };
   const context = { auth: { uid: 'buyer' } };
-  const r = await f.api.createPreorder(payload, context);
-  const before = structuredClone(f.records.get(`orders/${r.orderId}`));
+  const prepaid = setup();
+  const rPrepaid = await prepaid.api.createPaymentIntent(base, context);
+  const beforePrepaid = structuredClone(prepaid.records.get(`orders/${rPrepaid.orderId}`));
+  prepaid.records.get('products/mushroom').priceCents = 1;
+  prepaid.records.get('markets/atlantic').active = false;
+  await prepaid.api.createPaymentIntent(base, { ...context, app: undefined });
+  assert.deepEqual(prepaid.records.get(`orders/${rPrepaid.orderId}`), beforePrepaid);
+  for (const mutation of [{ cart: { mushroom: 2 } }, { pickupDate: '2026-11-01' }, { customerEmail: 'other@example.com' }])
+    await assert.rejects(prepaid.api.createPaymentIntent({ ...base, ...mutation }, context), /conflict/i);
+  await assert.rejects(prepaid.api.createPreorder({ ...base, paymentMethod: 'pickup' }, context), /conflict/i);
+  await assert.rejects(prepaid.api.createPaymentIntent(base, { auth: { uid: 'other' } }), /conflict/i);
+  for (const token of ['b'.repeat(64), undefined])
+    await assert.rejects(prepaid.api.createPaymentIntent({ ...base, receiptToken: token }, context), e => ['permission-denied', 'invalid-argument'].includes(e.code));
+  prepaid.records.get(`orders/${rPrepaid.orderId}`).receiptExpiresAt = 0;
+  await assert.rejects(prepaid.api.createPaymentIntent(base, context), e => e.code === 'permission-denied');
+  assert.equal(prepaid.payments.length, 1);
+
+  const f = setup();
+  const { orderId, payload } = seedHistoricalPickup(f, { customerUid: 'buyer' });
+  const before = structuredClone(f.records.get(`orders/${orderId}`));
   f.records.get('products/mushroom').priceCents = 1;
   f.records.get('markets/atlantic').active = false;
   await f.api.createPreorder(payload, { ...context, app: undefined });
-  assert.deepEqual(f.records.get(`orders/${r.orderId}`), before);
+  assert.deepEqual(f.records.get(`orders/${orderId}`), before);
   for (const mutation of [{ cart: { mushroom: 2 } }, { pickupDate: '2026-11-01' }, { customerEmail: 'other@example.com' }])
     await assert.rejects(f.api.createPreorder({ ...payload, ...mutation }, context), /conflict/i);
   await assert.rejects(f.api.createPaymentIntent(payload, context), /conflict/i);
   await assert.rejects(f.api.createPreorder(payload, { auth: { uid: 'other' } }), /conflict/i);
   for (const token of ['b'.repeat(64), undefined])
     await assert.rejects(f.api.createPreorder({ ...payload, receiptToken: token }, context), e => ['permission-denied', 'invalid-argument'].includes(e.code));
-  f.records.get(`orders/${r.orderId}`).receiptExpiresAt = 0;
+  f.records.get(`orders/${orderId}`).receiptExpiresAt = 0;
   await assert.rejects(f.api.createPreorder(payload, context), e => e.code === 'permission-denied');
   assert.equal(f.payments.length, 0);
 });
@@ -334,9 +435,12 @@ test('pickup validation and App Check remain fail-closed before order or provide
     assert.equal(orderCount(f), 0);
     assert.equal(f.payments.length, 0);
   }
-  for (const method of ['createPreorder', 'createPaymentIntent']) {
-    const f = setup();
-    await assert.rejects(f.api[method]({ ...base, paymentMethod: 'pickup', app: { appId: 'forged' } }, { app: undefined }), e => e.code === 'unauthenticated');
-    assert.equal(orderCount(f), 0);
-  }
+  const prepaid = setup();
+  await assert.rejects(prepaid.api.createPaymentIntent({ ...base, app: { appId: 'forged' } }, { app: undefined }), e => e.code === 'unauthenticated');
+  assert.equal(orderCount(prepaid), 0);
+  assert.equal(prepaid.payments.length, 0);
+  const retired = setup();
+  await assert.rejects(retired.api.createPreorder({ ...base, paymentMethod: 'pickup', app: { appId: 'forged' } }, { app: undefined }), e => e.code === 'failed-precondition' && /pay-at-pickup is retired/i.test(e.message));
+  assert.equal(orderCount(retired), 0);
+  assert.equal(retired.payments.length, 0);
 });

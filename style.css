@@ -1044,6 +1044,25 @@ main p, main li, main h1, main h2, main h3, main h4 { color: inherit; }
   .metric-grid { grid-template-columns: 1fr; }
 }
 
+/* Mobile geometry: reserve badge space, preserve whole-word headlines, and
+   keep fixed controls out of the checkout interaction area. */
+@media (max-width: 600px) {
+  .product-image-wrap { min-height: 38px; margin: 0 0 4px; }
+  .product-image-wrap .product-badge { position: static; display: inline-flex; max-width: 100%; overflow-wrap: normal; }
+  main h1, main h2, main h3, .home-hero h1, .page-hero h1 { overflow-wrap: normal; word-break: normal; hyphens: manual; }
+  /* Scale hero headlines so the longest whole word fits a 320px viewport. */
+  .home-hero h1, .page-hero h1, .confirmation-panel h1, .account-hero h1 { font-size: clamp(1.9rem, 9.5vw, 2.8rem); }
+  /* Let the last controls on a page scroll clear of the fixed floating buttons. */
+  body { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  nav.active { max-height: calc(100dvh - var(--market-banner-height, 0px) - 24px); }
+  .floating-buttons-container { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .float-btn { width: 48px; height: 48px; }
+  .floating-buttons-container.scrolled .floating-cart { left: calc(100% - 48px); }
+  /* The fixed cart/back-to-top affordances otherwise cover checkout controls. */
+  body:has(#order-section:target) .floating-buttons-container { display: none; }
+  .fulfillment-options label { min-height: 44px; padding: 10px 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
   .reveal-on-scroll { opacity: 1; transform: none; }

@@ -14,7 +14,10 @@ test("resumePaymentSetup callable enforces admin and binds payment and mail secr
   await assert.rejects(f.handlers.resumePaymentSetup({ orderId: 'a'.repeat(64) }, {}), /admin|owner/i);
   assert.deepEqual([...f.handlers.resumePaymentSetup.options.secrets], ["STRIPE_SECRET", "GMAIL_PASS"]);
   const { admin } = require('./commerce-fixture.cjs');
-  await assert.rejects(f.handlers.createPreorder({ ...base, paymentMethod: 'special_order', fulfillmentMethod: 'special_order', specialNotes: 'A custom negotiated order.' }, {}), /market pickup only/i);
+  await assert.rejects(
+    f.handlers.createPreorder({ ...base, paymentMethod: 'special_order', fulfillmentMethod: 'special_order', specialNotes: 'A custom negotiated order.' }, {}),
+    e => e.code === 'failed-precondition' && /pay-at-pickup is retired/i.test(e.message),
+  );
   const r = seedHistoricalSpecial(f);
   const createSession = f.stripe.checkout.sessions.create;
   f.stripe.checkout.sessions.create = async () => { throw Error('outage'); };
@@ -67,7 +70,7 @@ test("PaymentIntent supports canonical priceCents even without legacy price", as
   await f.handlers.createPaymentIntent(base, {});
   assert.equal(f.payments[0].p.amount, 2500);
 });
-test("preorder reads the latest market inside its atomic reservation transaction", async () => {
+test("order creation reads the latest market inside its atomic transaction", async () => {
   const f = load();
   const run = f.db.runTransaction;
   f.db.runTransaction = (callback) => {
@@ -75,29 +78,39 @@ test("preorder reads the latest market inside its atomic reservation transaction
     return run(callback);
   };
   await assert.rejects(
-    f.handlers.createPreorder(pickup, {}),
+    f.handlers.createPaymentIntent(base, {}),
     /market|accepting/i,
   );
   assert.equal(
     [...f.records.keys()].filter((p) => p.startsWith("orders/")).length,
     0,
   );
+  assert.equal(f.payments.length, 0);
 });
-test("concurrent preorder retries create one durable order with authoritative items and pending status", async () => {
+test("concurrent payment setup retries create one durable order with authoritative items and awaiting_payment status", async () => {
   const f = load();
-  const results = await Promise.all([
-    f.handlers.createPreorder(pickup, {}),
-    f.handlers.createPreorder(pickup, {}),
+  const results = await Promise.allSettled([
+    f.handlers.createPaymentIntent(base, {}),
+    f.handlers.createPaymentIntent(base, {}),
   ]);
-  assert.equal(results[0].orderId, results[1].orderId);
+  const fulfilled = results.filter((r) => r.status === "fulfilled");
+  const rejected = results.filter((r) => r.status === "rejected");
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reason.code, "unavailable");
   assert.equal(
     [...f.records.keys()].filter((p) => p.startsWith("orders/")).length,
     1,
   );
-  const o = f.records.get(`orders/${results[0].orderId}`);
+  assert.equal(f.payments.length, 1);
+  const o = f.records.get(`orders/${fulfilled[0].value.orderId}`);
   assert.equal(o.totalAmount, 2500);
   assert.equal(o.items[0].productId, "mushroom");
-  assert.equal(o.status, "pending");
+  assert.equal(o.status, "awaiting_payment");
+  const retry = await f.handlers.createPaymentIntent(base, {});
+  assert.equal(retry.orderId, fulfilled[0].value.orderId);
+  assert.equal(retry.clientSecret, fulfilled[0].value.clientSecret);
+  assert.equal(f.payments.length, 1);
 });
 test("environment-only mail config sends historical special confirmation without promising reservation", async () => {
   const f = load();

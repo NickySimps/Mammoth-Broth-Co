@@ -1,3 +1,4 @@
+const seedHistoricalPickup = require('./seed-historical-pickup.cjs');
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { base, admin } = require("./commerce-fixture.cjs");
@@ -110,7 +111,7 @@ test("real commerce entrypoint adds HTML for both recipients without changing an
   for (const [patch, expected] of cases) {
     await t.test(patch.status, async () => {
       const f = load(); // Existing harness stubs SMTP, Stripe, and Firestore: no real sends.
-      const { orderId } = await f.handlers.createPreorder({ ...base, paymentMethod: "pickup" });
+      const { orderId } = await seedHistoricalPickup(f);
       const order = f.records.get(`orders/${orderId}`);
       Object.assign(order, { orderName: name, ...patch });
       await f.handlers.retryOrderEmail({ orderId }, admin);
@@ -141,7 +142,7 @@ test("real commerce entrypoint adds HTML for both recipients without changing an
 
 test("disabled email entrypoint remains disabled and never reaches SMTP", async () => {
   const f = load(false);
-  const { orderId } = await f.handlers.createPreorder({ ...base, paymentMethod: "pickup" });
+  const { orderId } = await seedHistoricalPickup(f);
   assert.equal(await f.handlers.sendOrderConfirmationEmail({}, { params: { orderId } }), null);
   await assert.rejects(f.handlers.retryOrderEmail({ orderId }, admin), error => error.code === "unavailable");
   assert.equal(f.mails.length, 0);

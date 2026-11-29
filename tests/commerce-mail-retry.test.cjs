@@ -1,8 +1,9 @@
+const seedHistoricalPickup = require('./seed-historical-pickup.cjs');
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { base, admin } = require("./commerce-fixture.cjs");
 const { load } = require("./commerce-vm-fixture.cjs");
-const create = f => f.handlers.createPreorder({ ...base, paymentMethod: "pickup" });
+const create = f => seedHistoricalPickup(f);
 const deliver = (f, orderId) => f.handlers.sendOrderConfirmationEmail({}, { params: { orderId } });
 
 test("real entrypoint checkpoints customer before operations failure and admin retries operations only", async () => {

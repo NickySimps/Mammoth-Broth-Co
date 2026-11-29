@@ -2,14 +2,13 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture, base, admin, seedHistoricalSpecial } = require('./commerce-fixture.cjs');
 
-test('both creation paths and retries return the persisted authoritative orderName', async () => {
-  for (const method of ['createPreorder', 'createPaymentIntent']) {
-    const f = fixture();
-    const input = method === 'createPreorder' ? { ...base, paymentMethod: 'pickup' } : base;
-    const r = await f.api[method](input, {});
-    assert.equal(r.orderName, f.records.get(`orders/${r.orderId}`).orderName);
-    assert.equal((await f.api[method](input, {})).orderName, r.orderName);
-  }
+test('prepaid card checkout returns the persisted authoritative orderName and retries idempotently', async () => {
+  const f = fixture();
+  const r = await f.api.createPaymentIntent(base, {});
+  assert.equal(r.orderName, f.records.get(`orders/${r.orderId}`).orderName);
+  assert.equal((await f.api.createPaymentIntent(base, {})).orderName, r.orderName);
+  assert.equal(f.payments.length, 1, 'same request retry reuses provider idempotency');
+  await assert.rejects(f.api.createPreorder({ ...base, requestId: 'fresh-retired-pickup-001', paymentMethod: 'pickup' }, {}), /retired|prepaid|payment/i);
 });
 
 test('pickup accepts only approved occurrences in the configured timezone and scopes legacy limits to one date', async () => {
@@ -37,6 +36,26 @@ test('pickup accepts only approved occurrences in the configured timezone and sc
   boundary.setNow('2026-10-25T00:30:00Z'); // still Saturday in New York
   await boundary.api.createPaymentIntent({ ...base, pickupDate: '2026-10-25' }, {});
 });
+
+// Seed pre-pivot persisted orders directly; retired creation paths stay closed.
+function seedHistoricalPickup(f, requestId) {
+  const { createHash } = require('node:crypto');
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const orderId = hash(requestId);
+  const order = {
+    ...base, requestId, paymentMethod: 'stripe', fulfillmentMethod: 'market_pickup', marketName: 'Atlantic',
+    items: [{ productId: 'mushroom', name: 'Mushroom Broth', quantity: 1, price: 2500, itemTotal: 2500 }],
+    subtotal: 2500, discountAmount: 0, deliveryFee: 0, totalAmount: 2500, currency: 'usd',
+    orderName: `Mammoth-${orderId.slice(0, 8)}`, status: 'awaiting_payment', paymentIntentId: `pi_${requestId}`,
+    paymentBinding: 'c'.repeat(64), receiptTokenHash: hash(base.receiptToken),
+    receiptExpiresAt: Date.parse('2026-11-21T12:00:00Z'), receiptRevoked: false,
+    createdAt: Date.parse('2026-10-22T12:00:00Z'), emailState: 'none', emailVersion: 0,
+    emailSentVersion: 0, emailCustomerSentVersion: 0, emailOperationsSentVersion: 0,
+  };
+  f.records.set(`orders/${orderId}`, order);
+  f.records.set(`paymentBindings/${order.paymentIntentId}`, { orderId });
+  return { orderId };
+}
 
 function paidEvent(f, r, id) {
   const o = f.records.get(`orders/${r.orderId}`);
@@ -111,16 +130,19 @@ test('failed historical special approval suppresses mail and admin resumes froze
 test('pickup reservations win atomically and late paid events never consume another occurrence', async () => {
   const f = fixture();
   Object.assign(f.records.get('markets/atlantic'), { capacity: 1, reservedCount: 0, occurrenceDate: base.pickupDate });
-  const card = await f.api.createPaymentIntent(base, {});
-  const pickup = { ...base, paymentMethod: 'pickup', requestId: 'pickup-capacity-request-1' };
-  const result = await Promise.allSettled([f.api.createPreorder(pickup, {}), f.api.createPreorder({ ...pickup, requestId: 'pickup-capacity-request-2' }, {})]);
-  assert.equal(result.filter(r => r.status === 'fulfilled').length, 1);
+  const card = seedHistoricalPickup(f, 'historical-capacity-card');
+  // A prepaid pickup settles before the older card event. Only settlement takes a slot.
+  const winner = await f.api.createPaymentIntent({ ...base, requestId: 'pickup-capacity-request-1' }, {});
+  assert.equal(f.records.get('markets/atlantic').reservedCount, 0);
+  await f.api.processStripeEvent(paidEvent(f, winner, 'evt_first_pickup_paid'));
+  assert.equal(f.records.get(`orders/${winner.orderId}`).status, 'paid');
+  assert.equal(f.records.get('markets/atlantic').reservedCount, 1);
   await f.api.processStripeEvent(paidEvent(f, card, 'evt_pickup_won'));
   assert.equal(f.records.get(`orders/${card.orderId}`).status, 'paid_requires_review');
   assert.equal(f.records.get('markets/atlantic').reservedCount, 1);
   const late = fixture();
   Object.assign(late.records.get('markets/atlantic'), { capacity: 1, reservedCount: 0, occurrenceDate: base.pickupDate });
-  const r = await late.api.createPaymentIntent(base, {});
+  const r = seedHistoricalPickup(late, 'historical-late-card');
   late.setNow('2026-10-26T12:00:00Z');
   Object.assign(late.records.get('markets/atlantic'), { occurrenceDate: '2026-11-01', reservedCount: 0 });
   await late.api.processStripeEvent(paidEvent(late, r, 'evt_late'));
@@ -130,7 +152,7 @@ test('pickup reservations win atomically and late paid events never consume anot
 
 test('rate budgets cap concurrent preorders atomically and do not expose raw identity', async () => {
   const f = fixture();
-  const results = await Promise.allSettled(Array.from({ length: 5 }, (_, i) => f.api.createPreorder({ ...base, paymentMethod: 'pickup', requestId: `concurrent-preorder-${i}-123` }, {})));
+  const results = await Promise.allSettled(Array.from({ length: 5 }, (_, i) => f.api.createPaymentIntent({ ...base, requestId: `concurrent-preorder-${i}-123` }, {})));
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 3);
   assert.equal(results.filter(r => r.status === 'rejected' && r.reason.code === 'resource-exhausted').length, 2);
   const budgets = [...f.records].filter(([k]) => k.startsWith('commerceRateLimits/'));
@@ -153,18 +175,19 @@ test('cutoff rejection is occurrence-bound and malformed schedule never falls ba
     { name: 'Atlantic', timezone: 'America/New_York', pickupDates: ['2026-02-31', base.pickupDate] },
   ]) {
     const f = fixture(); f.records.set('markets/atlantic', schedule);
-    await assert.rejects(f.api.createPreorder({ ...base, paymentMethod: 'pickup' }, {}), /schedule|timezone/i);
+    await assert.rejects(f.api.createPaymentIntent(base, {}), /schedule|timezone/i);
   }
 });
 
 test('customer email is exactly one mailbox; SMTP receives a structured single recipient', async () => {
   for (const customerEmail of ['first@example.com,second@example.com', 'a@example.com;b@example.com', 'Alex <a@example.com>', 'a@b.com\r\nBcc: x@y.com', 'a@@example.com']) {
     const f = fixture();
-    await assert.rejects(f.api.createPreorder({ ...base, customerEmail, paymentMethod: 'pickup' }, {}), /email/i);
+    await assert.rejects(f.api.createPaymentIntent({ ...base, customerEmail }, {}), /email/i);
     assert.equal([...f.records.keys()].filter(k => k.startsWith('orders/')).length, 0);
   }
   const f = fixture();
-  const r = await f.api.createPreorder({ ...base, paymentMethod: 'pickup' }, {});
+  const r = await f.api.createPaymentIntent(base, {});
+  await f.api.processStripeEvent(paidEvent(f, r, 'evt_email_card_paid'));
   await f.api.deliverOrderEmail({ orderId: r.orderId });
   assert.deepEqual(f.mails[0].to, { address: 'alex@example.com' });
 });

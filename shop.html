@@ -14,7 +14,11 @@
       href="https://fonts.googleapis.com/css2?family=Underdog&family=Source+Sans+Pro:wght@400;600&display=swap"
       rel="stylesheet"
     />
-  </head>
+  
+  <meta name="description" content="Shop Mammoth Broth Co. broth for local market pickup.">
+  <link rel="canonical" href="https://mammothbroth.com/shop">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
   <body>
 <a class="skip-link" href="#app">Skip to main content</a>
     <div class="torch-overlay"></div>
@@ -41,45 +45,60 @@
     <main id="app" class="container">
       <div class="left-column">
         <section id="products-section">
-          <div class="shop-hero cave-surface"><p class="eyebrow">THE HUNT'S BOUNTY</p><h1 class="font-caveman">Choose your broth.</h1><p class="shop-intro">Every jar is made in a small batch and prepared for local pickup. Add what you want, then choose the market that works for you.</p><figure class="shop-product-hero"><img src="./assets/mammoth-products/mammoth-products-hero.webp" alt="Three jars of Mammoth Broth products displayed together" width="1600" height="1067" fetchpriority="high" decoding="async"></figure></div>
+          <div class="shop-hero cave-surface"><p class="eyebrow">THE HUNT'S BOUNTY</p><h1 class="font-caveman">Choose your broth.</h1><p class="shop-intro">Every jar is made in a small batch and prepared for local pickup. A market pickup is a pre-order: select your broth, market, and listed date. Add what you want and plan your pickup.</p><figure class="shop-product-hero"><img src="./assets/mammoth-products/mammoth-products-hero.webp" alt="Three jars of Mammoth Broth products displayed together" width="1600" height="1067" fetchpriority="high" decoding="async"></figure></div>
           <section id="pickup-order-steps" class="panel-primitive" aria-labelledby="pickup-order-heading">
-            <h2 id="pickup-order-heading">How market pickup works</h2>
+            <h2 id="pickup-order-heading">How pre-order for pickup works</h2>
             <ol>
               <li>Choose your broth and the number of jars you want.</li>
               <li>In Your Cart, choose a market and a listed pickup date, enter your name and email, and review the total.</li>
-              <li>Submit your order. It is recorded only after the secure server accepts it. We'll have it ready at the market and date you selected; bring your order reference and keep your private receipt link.</li>
-              <li>Choose the payment option shown at checkout. If you choose Pay at Pickup, payment is due at pickup when you collect your order at the market.</li>
+              <li>When checkout is available, review your order and pay online. Your order and payment must be verified by the server.</li>
+              <li>Keep your order reference and private receipt. A confirmation email with your order code and market details and a pickup reminder are planned but not yet verified; do not rely on an email until confirmed.</li>
+              <li>Collect your order at the selected market and date, bringing your order reference.</li>
             </ol>
             <p>Only dates shown for a market are available. These steps describe the normal process once ordering is available.</p>
+          </section>
+          <section id="monthly-pickup-steps" class="panel-primitive" aria-labelledby="monthly-pickup-heading">
+            <h2 id="monthly-pickup-heading">Monthly pickup: subscribe and save</h2>
+            <p><strong>Not available yet.</strong> The monthly pickup subscription option is explicitly disabled; these are proposed steps only, not an active subscription service. A one-time market order does not enroll you in recurring pickup.</p>
+            <ol>
+              <li>If this plan is offered in the future, choose at least 6 beef and/or chicken jars per month. Each eligible beef or chicken jar would cost $20 each.</li>
+              <li>Mushroom broth would be extra at its listed catalog price and would not count toward the 6-jar minimum.</li>
+              <li>If enrollment becomes available, review the monthly plan and pickup details before subscribing. Any future subscription would renew monthly.</li>
+              <li>Future confirmation emails and pickup reminders are not active. Subscription changes or cancellation are not active either; do not rely on email, reminders, or cancellation tools for a service that is not offered.</li>
+            </ol>
           </section>
           <div id="product-list" class="product-grid"></div>
         </section>
       </div>
 
-      <section id="order-section" class="panel-primitive">
+      <section id="order-section" class="panel-primitive" tabindex="-1">
         <h2 class="font-caveman">Your Cart</h2>
-        <p id="ordering-availability" role="status" class="field-help">Online ordering is temporarily unavailable while secure checkout and pickup settings are completed. No online payments are being accepted. You can browse the catalog and plan your cart; <a href="./contact.html#main-content">contact us to arrange an order</a>.</p>
-        <form id="order-form">
-          <div id="cart-summary">
+        <p id="ordering-availability" role="status" aria-live="polite" class="field-help" data-state="loading">Checking whether secure ordering is available… No order can be placed and no payment is taken until this check completes.</p>
+        <noscript><p class="field-help">Online ordering is temporarily unavailable without JavaScript. No online payments are being accepted. <a href="./contact.html#main-content">Contact us to arrange an order</a>.</p></noscript>
+        <form id="order-form" novalidate aria-describedby="checkout-status">
+          <div id="cart-summary" aria-describedby="cart-error">
             <p>Your cart is empty. The hunt awaits!</p>
           </div>
+          <p id="cart-error" class="field-error" role="alert" hidden></p>
           <div id="cart-total" class="cart-total"></div>
 
-          <div id="pickup-reservation-help" class="preorder-callout market-seasonal" hidden><span class="eyebrow">NEXT MARKET PICKUP</span><strong>Reserve your broth before the next market sells out.</strong><small>Mix your jars, choose a listed market and date, then pay online or at pickup. Reservation requires server acceptance.</small></div>
+          <div id="pickup-reservation-help" class="preorder-callout market-seasonal" hidden><span class="eyebrow">NEXT MARKET PICKUP</span><strong>Reserve your broth before the next market sells out.</strong><small>Market pickup is a pre-order for a listed market and date. Checkout must be available before an order is accepted.</small></div>
 
           <input type="hidden" name="fulfillment-method" value="market_pickup">
           <fieldset id="pickup-type-options" class="fulfillment-options">
             <legend id="pickup-type-heading" class="font-caveman">Choose your pickup type</legend>
-            <label><input id="pickup-type-market" type="radio" name="pickup-type" value="market" checked> Market pickup: collect during market hours on your listed date</label>
-            <label><input id="pickup-type-monthly" type="radio" name="pickup-type" value="monthly" aria-describedby="monthly-pickup-help"> Monthly pickup: a one-time order with a pickup window matching market hours</label>
+            <label><input id="pickup-type-market" type="radio" name="pickup-type" value="market" checked> Market pickup: pre-order and pickup</label>
+            <label><input id="pickup-type-monthly" type="radio" name="pickup-type" value="monthly" aria-describedby="monthly-pickup-help" disabled> Monthly pickup: subscribe and save (not yet available)</label>
           </fieldset>
-          <p id="monthly-pickup-help" class="field-help">Monthly pickup is a one-time order. It never renews or repeats, and you are never charged again. Our secure server assigns the pickup window matching market hours at your chosen market and date; the exact start and end times appear on your private receipt. If plans change, you can move the order once, to one alternative market, from your private receipt until your pickup window closes. The new pickup can be up to 7 days after your original date, and the server confirms the new market, date and window.</p>
+          <p id="monthly-pickup-help" class="field-help">A monthly subscription is not yet available; this option is disabled and cannot be checked out. When offered, eligibility will require at least 6 beef and/or chicken jars per month; mushroom broth is excluded from the minimum and has its own catalog price. Any future plan would renew monthly until you change or cancel it. Do not submit a one-time order expecting recurring deliveries. Confirmation emails and pickup reminders are not currently operational, so we cannot promise them.</p>
           <h3 class="font-caveman">Choose your market pickup</h3>
           <div id="market-fulfillment-fields">
             <label for="market-select">Pickup location:</label>
-            <select id="market-select" class="input-primitive" required></select>
+            <select id="market-select" class="input-primitive" required aria-describedby="market-select-error"></select>
+            <p id="market-select-error" class="field-error" hidden></p>
             <label for="pickup-date">Pickup date:</label>
-            <select id="pickup-date" class="input-primitive" required disabled aria-describedby="pickup-date-help"><option value="">Choose a market first</option></select>
+            <select id="pickup-date" class="input-primitive" required disabled aria-describedby="pickup-date-help pickup-date-error"><option value="">Choose a market first</option></select>
+            <p id="pickup-date-error" class="field-error" hidden></p>
             <small id="pickup-date-help" class="field-help">Only the next approved future date is available for each market. Availability and capacity are rechecked when you submit.</small>
           </div>
 
@@ -88,45 +107,37 @@
             type="text"
             id="customer-name"
             class="input-primitive"
+            autocomplete="name"
             required
+            aria-describedby="customer-name-error"
           />
+          <p id="customer-name-error" class="field-error" hidden></p>
 
           <label for="customer-email">Your Email:</label>
           <input
             type="email"
             id="customer-email"
             class="input-primitive"
+            autocomplete="email"
             required
+            aria-describedby="customer-email-error"
           />
+          <p id="customer-email-error" class="field-error" hidden></p>
 
-          <fieldset class="fulfillment-options">
-            <legend id="payment-heading" class="font-caveman">How would you like to pay?</legend>
-            <label><input id="payment-pickup" type="radio" name="payment-method" value="pickup" checked> Pay at pickup</label>
-            <label><input id="payment-online" type="radio" name="payment-method" value="online" disabled aria-describedby="online-payment-availability"> Pay online securely</label>
-          </fieldset>
-          <p id="online-payment-availability" class="field-help">Online payment is unavailable until secure payment is configured. No online payment has been taken.</p>
+          <p id="online-payment-availability" class="field-help">Secure online checkout is not yet configured. No order or payment can be submitted from this page right now. Your cart is for planning only; contact us to arrange an order.</p>
           <p class="field-help">Review your market, date, and total before submitting. Your pickup is reserved only after server acceptance; online payment remains pending until verified.</p>
+          <p id="checkout-status" class="field-help" role="status" aria-live="polite" aria-atomic="true"></p>
           <div id="payment-element" hidden></div>
           <button
-            hidden
             id="checkout-button"
             type="submit"
             class="btn-primitive font-caveman"
             disabled
+            aria-describedby="ordering-availability"
           >
             Continue to secure payment
           </button>
           <div class="checkout-actions">
-            <button
-              id="pay-at-pickup-button"
-              type="button"
-              class="btn-primitive font-caveman"
-              disabled
-              aria-describedby="ordering-availability"
-            >
-              Pay at Pickup
-            </button>
-
             <button
               id="clear-cart-button"
               type="button"
@@ -141,16 +152,16 @@
     </main>
 
     <footer>
-      <p>&copy; 2025 Mammoth Broth Co. All rights reserved by the tribe.</p>
+      <p>&copy; 2026 Mammoth Broth Co. All rights reserved by the tribe.</p>
     </footer>
 
     <!-- Cart Modal -->
     <div id="cart-modal" class="modal" role="dialog" aria-modal="true" aria-label="Your cart">
         <div class="modal-content panel-primitive" style="max-width: 600px; text-align: left;">
             <button type="button" class="close-button" id="cart-modal-close" aria-label="Close cart">&times;</button>
-            <h2 class="font-caveman" style="text-align: center; margin-bottom: 20px;">Your Cache</h2>
+            <h2 class="font-caveman" style="text-align: center; margin-bottom: 20px;">Your Cart</h2>
             <div id="cart-modal-items">
-                <p style="text-align: center;">Your cache is empty.</p>
+                <p style="text-align: center;">Your cart is empty.</p>
             </div>
             <div id="cart-modal-footer" class="hidden" style="margin-top: 20px; text-align: right; border-top: 1px solid rgba(72,52,52,0.2); padding-top: 20px;">
                 <p class="font-caveman" style="font-size: 1.5rem; margin-bottom: 15px;">Total: <span id="cart-modal-total">$0.00</span></p>

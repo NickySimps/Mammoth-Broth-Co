@@ -21,11 +21,13 @@ test('shop explains how to order and what market pickup means without implying c
   assert.match(steps, /<ol\b/);
   assert.match(steps, /choose your broth/i);
   assert.match(steps, /market and.*date/i);
-  assert.match(steps, /recorded only after.*accept/i);
-  assert.match(steps, /ready at the market and date you selected/i);
+  assert.match(steps, /pay online/i);
+  assert.match(steps, /verified by the server/i);
+  assert.match(steps, /collect your order at the selected market and date/i);
   assert.match(steps, /order reference/i);
-  assert.match(steps, /payment is due at pickup/i);
+  assert.doesNotMatch(steps, /payment is due at pickup/i);
   assert.match(html, /Online ordering is temporarily unavailable/i);
+  assert.match(html, /No order (?:can be placed|or payment can be submitted)/i);
 });
 
 test('accepted checkout and private receipt clearly explain readiness and the order reference', () => {

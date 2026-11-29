@@ -11,23 +11,24 @@ const read = name => readFile(new URL('../' + name, import.meta.url), 'utf8');
 const START = '2026-11-22T15:00:00.000Z';
 const END = '2026-11-22T15:30:00.000Z';
 
-test('shop offers a clearly explained one-time monthly pickup beside legacy market pickup', async () => {
+test('shop disables monthly subscription beside one-time market pickup and discloses current limits', async () => {
   const html = await read('shop.html');
   assert.match(html, /<input type="hidden" name="fulfillment-method" value="market_pickup">/, 'fulfillment method stays market_pickup');
   const fieldset = html.match(/<fieldset id="pickup-type-options"[\s\S]*?<\/fieldset>/)?.[0];
   assert.ok(fieldset, 'pickup type needs its own grouped radio control');
   assert.match(fieldset, /<legend[^>]*>[^<]*pickup type/i);
   assert.match(fieldset, /<input id="pickup-type-market" type="radio" name="pickup-type" value="market" checked/);
-  assert.match(fieldset, /<input id="pickup-type-monthly" type="radio" name="pickup-type" value="monthly"[^>]*aria-describedby="monthly-pickup-help"/);
+  assert.match(fieldset, /<input id="pickup-type-monthly" type="radio" name="pickup-type" value="monthly"[^>]*aria-describedby="monthly-pickup-help"[^>]*disabled/);
   const help = html.match(/<p id="monthly-pickup-help"[^>]*>([\s\S]*?)<\/p>/)?.[1] || '';
-  assert.match(help, /one-time/i);
-  assert.match(help, /never renews|does not renew|not auto-renew/i);
-  assert.match(help, /pickup window matching market hours/i);
-  assert.match(help, /once.*one alternative market|one alternative-market/i);
-  assert.match(help, /until your (pickup )?window closes/i);
-  assert.match(help, /up to 7 days after/i);
-  assert.match(help, /private receipt/i);
-  assert.doesNotMatch(help, /subscri|every month we|automatically charge/i);
+  assert.match(help, /not yet available/i);
+  assert.match(help, /disabled and cannot be checked out/i);
+  assert.match(help, /6 beef and\/or chicken jars/i);
+  assert.match(help, /mushroom broth is excluded/i);
+  assert.match(help, /do not submit a one-time order expecting recurring/i);
+  assert.match(help, /emails and pickup reminders are not currently operational/i);
+  const steps = html.match(/<section id="monthly-pickup-steps"[\s\S]*?<\/section>/)?.[0] || '';
+  assert.match(steps, /not available yet/i);
+  assert.match(steps, /explicitly disabled/i);
 });
 
 async function loadCheckout(response) {
@@ -98,47 +99,61 @@ test('checkout confirmation never invents a monthly window or type the server di
   }
 });
 
-test('shop controller reads the monthly radio, defaulting to legacy market pickup', async () => {
+test('shop controller defaults to market pickup, keeps monthly disabled, and blocks forged monthly selection', async () => {
   const nodes = new Map();
   const node = id => {
-    if (!nodes.has(id)) nodes.set(id, { value: '', hidden: false, disabled: false, style: {}, dataset: {}, textContent: '', options: [], attrs: {},
-      setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, contains: t => false,
+    if (!nodes.has(id)) nodes.set(id, { value: '', hidden: false, disabled: false, checked: false, style: {}, dataset: {}, textContent: '', options: [], attrs: {},
+      setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, contains: t => false, focus() {},
       replaceChildren() { this.options = []; this.value = ''; }, appendChild(o) { this.options.push(o); }, classList: { add() {}, remove() {} },
       listeners: {}, addEventListener(type, cb) { this.listeners[type] = cb; } });
     return nodes.get(id);
   };
-  const calls = []; let initialize;
+  const calls = []; const confirms = []; let unmounts = 0; let initialize;
   const storage = new Map([['mammothCart', JSON.stringify({ beef: 1 })]]);
   const context = vm.createContext({
-    crypto: webcrypto, sessionStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
+    crypto: webcrypto, URL, URLSearchParams, Date, Math, Number, Object, JSON,
+    sessionStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     ...commerce, pickupDateOptions: market => commerce.pickupDateOptions(market, new Date('2026-11-05T12:00:00Z')), isOrderingConfigured: () => true,
     console, document: {
       getElementById: node,
-      querySelector: () => ({ value: 'pickup' }),
+      querySelector: () => null,
       createElement: () => ({ value: '', textContent: '' }), querySelectorAll: () => [], addEventListener: (type, cb) => { initialize = cb; }
     },
-    window: { clearTimeout() {}, setTimeout() {} },
+    window: { location: { origin: 'https://shop.example', href: '' }, clearTimeout() {}, setTimeout() {} },
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) },
     getProducts: async () => [{ id: 'beef', name: 'Beef Broth', price: 2000 }],
     getMarkets: async () => [{ id: 'market_a', name: 'Market A', timezone: 'America/New_York', pickupDates: ['2026-11-08'] }], getPromotionConfig: async () => ({}),
     renderProducts() {}, renderMarkets() {}, updateCartSummary() {},
     calculateCartTotal: () => ({ items: [], total: 2000, subtotal: 2000, discount: 0 }),
-    checkout: async o => { calls.push(o); return null; }, STRIPE_PUBLISHABLE_KEY: 'pk_test_YOUR_KEY', ...rules
+    STRIPE_PUBLISHABLE_KEY: 'pk_test_configured',
+    Stripe: () => ({
+      elements: () => ({ create: () => ({ mount() {}, unmount() { unmounts++; } }) }),
+      confirmPayment: async req => { confirms.push(req); return { paymentIntent: { status: 'succeeded' } }; }
+    }),
+    createPaymentIntent: async req => { calls.push(req); return { data: { orderId: 'order-1', receiptToken: req.receiptToken, clientSecret: 'secret', totalAmount: 2000 } }; },
+    ...rules
   });
   vm.runInContext((await read('app.js')).replace(/^import .*;\r?\n/gm, ''), context);
   await initialize();
+  assert.equal(node('pickup-type-monthly').disabled, true, 'monthly radio stays disabled');
   node('customer-name').value = 'Alex'; node('customer-email').value = 'alex@example.com';
   node('market-select').value = 'market_a'; node('market-select').listeners.change();
   node('pickup-date').value = '2026-11-08';
-  await node('pay-at-pickup-button').listeners.click();
-  assert.equal(calls[0]?.pickupType, 'market', 'legacy default is market');
+  await node('order-form').listeners.submit({ preventDefault() {} });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.pickupType, 'market', 'default pickup type is market');
+  assert.equal(calls[0]?.fulfillmentMethod, 'market_pickup');
+  assert.equal(calls[0]?.marketId, 'market_a');
+  assert.equal('pickupWindowStartAt' in calls[0], false);
   node('pickup-type-monthly').checked = true;
-  node('pickup-type-monthly').value = 'weekly'; // a tampered value attribute is ignored
-  await node('pay-at-pickup-button').listeners.click();
-  assert.equal(calls[1]?.pickupType, 'monthly');
-  assert.equal(calls[1]?.fulfillmentMethod, 'market_pickup');
-  assert.equal(calls[1]?.marketId, 'market_a');
-  assert.equal('pickupWindowStartAt' in calls[1], false);
+  node('pickup-type-monthly').value = 'weekly'; // tampered value and forced check must fail closed
+  node('order-form').listeners.change({ target: node('pickup-type-monthly') });
+  assert.equal(unmounts, 1, 'forged monthly toggle invalidates mounted payment element');
+  await node('order-form').listeners.submit({ preventDefault() {} });
+  assert.equal(calls.length, 1, 'forged monthly selection must not call createPaymentIntent');
+  assert.equal(confirms.length, 0, 'forged monthly selection must not confirm payment');
+  assert.equal(node('payment-element').hidden, true);
+  assert.match(node('payment-message').textContent, /monthly pickup is not available/i);
 });
 
 test('store exposes the reschedulePickup callable without client schedule data', async () => {

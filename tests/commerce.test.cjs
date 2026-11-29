@@ -113,17 +113,22 @@ test("pickup and historical special orders issue safe revocable receipts; new sp
     ),
     /payment|pickup/i,
   );
-  const r = await f.api.createPreorder(
-    { ...base, paymentMethod: "pickup" },
-    {},
+  await assert.rejects(
+    f.api.createPreorder({ ...base, paymentMethod: "pickup" }, {}),
+    (e) =>
+      e.code === "failed-precondition" &&
+      /pay-at-pickup is retired/i.test(e.message),
   );
+  assert.equal(f.payments.length, 0);
+  const r = await f.api.createPaymentIntent(base, {});
   const receipt = await f.api.getGuestReceipt({
     orderId: r.orderId,
     token: r.receiptToken,
   });
-  assert.equal(receipt.status, "pending");
+  assert.equal(receipt.status, "awaiting_payment");
+  assert.equal(receipt.paymentMethod, "stripe");
   assert.equal(receipt.totalAmount, 2500);
-  assert.equal(f.payments.length, 0);
+  assert.equal(f.payments.length, 1);
   assert.deepEqual(
     Object.keys(receipt).sort(),
     [
@@ -163,16 +168,24 @@ test("pickup and historical special orders issue safe revocable receipts; new sp
     /receipt/i,
   );
   const before = structuredClone([...f.records]);
-  await assert.rejects(f.api.createPreorder(
-    {
-      ...base,
-      requestId: "special-request-123456",
-      fulfillmentMethod: "special_order",
-      paymentMethod: "special_order",
-      specialNotes: "Please make a special broth.",
-    },
-    {},
-  ), /market pickup only/i);
+  const specialInput = {
+    ...base,
+    requestId: "special-request-123456",
+    fulfillmentMethod: "special_order",
+    paymentMethod: "special_order",
+    specialNotes: "Please make a special broth.",
+  };
+  await assert.rejects(
+    f.api.createPreorder(specialInput, {}),
+    (e) =>
+      e.code === "failed-precondition" &&
+      /pay-at-pickup is retired/i.test(e.message),
+  );
+  await assert.rejects(
+    f.api.createPaymentIntent(specialInput, {}),
+    (e) =>
+      e.code === "failed-precondition" && /approval/i.test(e.message),
+  );
   assert.deepEqual([...f.records], before);
   const special = seedHistoricalSpecial(f);
   const historicalReceipt = await f.api.getGuestReceipt({ orderId: special.orderId, token: special.receiptToken });
@@ -415,7 +428,12 @@ test("historical special checkout requires HTTPS origin, rejects unapproved tran
     specialNotes: "Request custom broth.",
   };
   const f = fixture();
-  await assert.rejects(f.api.createPreorder(input, {}), /market pickup only/i);
+  await assert.rejects(
+    f.api.createPreorder(input, {}),
+    (e) =>
+      e.code === "failed-precondition" &&
+      /pay-at-pickup is retired/i.test(e.message),
+  );
   const r = seedHistoricalSpecial(f);
   await assert.rejects(f.api.createPaymentIntent(input, {}), /approval/i);
   const terms = {

@@ -20,7 +20,7 @@ test('every primary Sign in link targets the actual sign-in form', () => {
     }
 });
 
-function navigationHarness({ mobile = true, reducedMotion = false, navigationType = 'navigate', bannerHeight = 0 } = {}) {
+function navigationHarness({ mobile = true, reducedMotion = false, navigationType = 'navigate', bannerHeight = 0, hash = '#auth-card' } = {}) {
     const documentEvents = {};
     const windowEvents = {};
     const css = {};
@@ -61,7 +61,7 @@ function navigationHarness({ mobile = true, reducedMotion = false, navigationTyp
         querySelector: selector => selector === 'nav' ? nav : selector === '.sticky-nav-container' ? elements['sticky-nav'] : selector === '.market-banner' ? elements['market-banner'] || null : null,
         addEventListener(type, callback) { documentEvents[type] = callback; },
     };
-    const location = { pathname: '/account.html', hash: '#auth-card', href: 'http://localhost/account.html#auth-card' };
+    const location = { pathname: '/account.html', hash, href: `http://localhost/account.html${hash}` };
     const history = { pushState(_state, _unused, url) { location.hash = new URL(url, location.href).hash; }, replaceState(_state, _unused, url) { location.hash = new URL(url, location.href).hash; } };
     const window = {
         location, history, scrollY: 0,
@@ -98,6 +98,21 @@ test('account anchors land on the form, account-state changes land on the visibl
     h.windowEvents['mammoth-account-ready']({ detail: { target: 'orders-card' } });
     assert.equal(h.scrolls.at(-1)?.id, 'orders-card');
     assert.equal(h.window.location.hash, '#orders-card');
+});
+
+test('bare /account load keeps the banner, h1 and Tab order: no scroll, focus or hash rewrite', () => {
+    const h = navigationHarness({ hash: '' });
+    h.windowEvents.load?.();
+    h.windowEvents['mammoth-account-ready']({ detail: { target: 'auth-card' } });
+    assert.equal(h.scrolls.length, 0);
+    assert.equal(h.elements['auth-card'].focusOptions, undefined);
+    assert.equal(h.elements['auth-card'].hasAttribute('tabindex'), false);
+    assert.equal(h.window.location.hash, '');
+    // A later sign-in still moves to the newly visible panel.
+    h.elements['auth-card'].hidden = true;
+    h.elements['orders-card'].hidden = false;
+    h.windowEvents['mammoth-account-ready']({ detail: { target: 'orders-card' } });
+    assert.equal(h.scrolls.at(-1)?.id, 'orders-card');
 });
 
 test('collapsed mobile menu is inert, Escape closes it and restores its button', () => {

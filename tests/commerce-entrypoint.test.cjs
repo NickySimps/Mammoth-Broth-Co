@@ -1,7 +1,19 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const { base } = require("./commerce-fixture.cjs");
 const { load } = require("./commerce-vm-fixture.cjs");
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const stable = (value) =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]]),
+        )
+      : v,
+  );
 const response = () => ({
   statusCode: 200,
   body: null,
@@ -84,7 +96,7 @@ test("provisioned mail secret bindings survive discovery without runtime enable 
   assert.deepEqual([...f.handlers.createPaymentIntent.options.secrets], []);
 });
 
-test("missing payment and mail configuration disables only those boundaries; pickup still works", async () => {
+test("missing payment and mail configuration disables only those boundaries; historical pickup replay still works", async () => {
   const f = load(false);
   await assert.rejects(
     f.handlers.createPaymentIntent(base, {}),
@@ -92,15 +104,73 @@ test("missing payment and mail configuration disables only those boundaries; pic
   );
   assert.deepEqual([...f.handlers.createPreorder.options.secrets], []);
   assert.deepEqual([...f.handlers.createPaymentIntent.options.secrets], []);
+  await assert.rejects(
+    f.handlers.createPreorder({ ...base, paymentMethod: "pickup" }, {}),
+    (e) =>
+      e.code === "failed-precondition" &&
+      /pay-at-pickup is retired/i.test(e.message),
+  );
+  assert.equal(
+    [...f.records.keys()].filter((k) => k.startsWith("orders/")).length,
+    0,
+  );
+  const input = {
+    requestId: base.requestId,
+    cart: { mushroom: 1 },
+    customerName: base.customerName,
+    customerEmail: base.customerEmail.toLowerCase(),
+    customerUid: null,
+    fulfillmentMethod: "market_pickup",
+    marketId: base.marketId,
+    pickupDate: base.pickupDate,
+    specialNotes: "",
+    deliveryAddress: null,
+    paymentMethod: "pickup",
+  };
+  const orderId = digest(input.requestId);
+  f.records.set(`orders/${orderId}`, {
+    ...input,
+    fingerprint: digest(stable(input)),
+    orderName: `Mammoth-${orderId.slice(0, 8)}`,
+    items: [
+      {
+        productId: "mushroom",
+        name: "Mushroom Broth",
+        price: 2500,
+        quantity: 1,
+        itemTotal: 2500,
+      },
+    ],
+    subtotal: 2500,
+    discountAmount: 0,
+    deliveryFee: 0,
+    deliveryDate: null,
+    totalAmount: 2500,
+    currency: "usd",
+    marketName: "Atlantic",
+    status: "pending",
+    paymentIntentId: null,
+    paymentBinding: "d".repeat(64),
+    receiptTokenHash: digest(base.receiptToken),
+    receiptExpiresAt: Date.parse("2026-11-21T12:00:00Z"),
+    receiptRevoked: false,
+    createdAt: Date.parse("2026-10-21T12:00:00Z"),
+    emailState: "pending",
+    emailVersion: 1,
+    emailSentVersion: 0,
+    emailCustomerSentVersion: 0,
+    emailOperationsSentVersion: 0,
+  });
   const r = await f.handlers.createPreorder(
     { ...base, paymentMethod: "pickup" },
     {},
   );
+  assert.equal(r.orderId, orderId);
   assert.equal(f.records.get(`orders/${r.orderId}`).status, "pending");
   assert.equal(
     r.emailState,
     "pending",
-    "saving an order must not claim email delivery",
+    "replaying a historical order must not claim email delivery",
   );
   await f.handlers.sendOrderConfirmationEmail(
     {},

@@ -1,18 +1,27 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { fixture, base } = require('./commerce-fixture.cjs');
+const digest = value => createHash('sha256').update(value).digest('hex');
+const stable = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 
 test('new guest creation rejects spoofed forwarding, App Check headers and body context without verified app', async () => {
-  for (const method of ['createPreorder', 'createPaymentIntent']) {
-    const f = fixture();
-    await assert.rejects(f.api[method]({ ...base, receiptToken: randomBytes(32).toString('hex'), paymentMethod: 'pickup', app: { appId: 'forged' } }, {
-      app: undefined,
-      rawRequest: { ip: 'attacker-controlled', headers: { 'x-forwarded-for': '192.0.2.22', 'x-firebase-appcheck': 'forged' } },
-    }), e => e.code === 'unauthenticated');
-    assert.equal([...f.records.keys()].filter(k => k.startsWith('orders/')).length, 0);
-    assert.equal(f.payments.length, 0);
-  }
+  const prepaid = fixture();
+  await assert.rejects(prepaid.api.createPaymentIntent({ ...base, receiptToken: randomBytes(32).toString('hex'), app: { appId: 'forged' } }, {
+    app: undefined,
+    rawRequest: { ip: 'attacker-controlled', headers: { 'x-forwarded-for': '192.0.2.22', 'x-firebase-appcheck': 'forged' } },
+  }), e => e.code === 'unauthenticated');
+  assert.equal([...prepaid.records.keys()].filter(k => k.startsWith('orders/')).length, 0);
+  assert.equal(prepaid.payments.length, 0);
+
+  const retired = fixture();
+  await assert.rejects(retired.api.createPreorder({ ...base, receiptToken: randomBytes(32).toString('hex'), paymentMethod: 'pickup', app: { appId: 'forged' } }, {
+    app: undefined,
+    rawRequest: { ip: 'attacker-controlled', headers: { 'x-forwarded-for': '192.0.2.22', 'x-firebase-appcheck': 'forged' } },
+  }), e => e.code === 'failed-precondition' && /pay-at-pickup is retired/i.test(e.message));
+  assert.equal([...retired.records.keys()].filter(k => k.startsWith('orders/')).length, 0);
+  assert.equal(retired.payments.length, 0);
 });
 
 test('provider failure then unchanged capability-proven retry recovers the same usable receipt without leaking a stored secret', async () => {
@@ -40,7 +49,10 @@ test('creation entrypoints mandate SDK App Check even for authenticated requests
   for (const name of ['getGuestReceipt', 'getDeliveryQuote', 'reviewSpecialOrder', 'resumePaymentSetup', 'retryOrderEmail']) {
     assert.notEqual(f.handlers[name].options.enforceAppCheck, true);
   }
-  await assert.rejects(f.api.createPreorder({ ...base, paymentMethod: 'pickup' }, { app: undefined, auth: { uid: 'real-user' } }), e => e.code === 'unauthenticated');
+  await assert.rejects(f.api.createPaymentIntent(base, { app: undefined, auth: { uid: 'real-user' } }), e => e.code === 'unauthenticated');
+  await assert.rejects(f.api.createPreorder({ ...base, paymentMethod: 'pickup' }, { app: undefined, auth: { uid: 'real-user' } }), e => e.code === 'failed-precondition' && /pay-at-pickup is retired/i.test(e.message));
+  assert.equal([...f.records.keys()].filter(k => k.startsWith('orders/')).length, 0);
+  assert.equal(f.payments.length, 0);
 });
 
 test('actual v1 HTTP callable SDK rejects missing/forged App Check despite trust-proxy and forged context', async t => {
@@ -80,16 +92,59 @@ test('actual v1 HTTP callable SDK rejects missing/forged App Check despite trust
 test('existing order replay requires capability plus unchanged payload and authenticated owner binding', async () => {
   for (const method of ['createPaymentIntent', 'createPreorder']) {
     const f = fixture();
-    const input = { ...base, paymentMethod: 'pickup' };
+    const input = method === 'createPreorder' ? { ...base, paymentMethod: 'pickup' } : { ...base };
     const ctx = { auth: { uid: 'buyer', token: {} } };
-    const result = await f.api[method](input, ctx);
+    let orderId;
+    if (method === 'createPaymentIntent') {
+      orderId = (await f.api.createPaymentIntent(input, ctx)).orderId;
+    } else {
+      const normalized = {
+        requestId: base.requestId,
+        cart: { mushroom: 1 },
+        customerName: base.customerName,
+        customerEmail: base.customerEmail.toLowerCase(),
+        customerUid: 'buyer',
+        fulfillmentMethod: 'market_pickup',
+        marketId: base.marketId,
+        pickupDate: base.pickupDate,
+        specialNotes: '',
+        deliveryAddress: null,
+        paymentMethod: 'pickup',
+      };
+      orderId = digest(normalized.requestId);
+      f.records.set(`orders/${orderId}`, {
+        ...normalized,
+        fingerprint: digest(stable(normalized)),
+        orderName: `Mammoth-${orderId.slice(0, 8)}`,
+        items: [{ productId: 'mushroom', name: 'Mushroom Broth', price: 2500, quantity: 1, itemTotal: 2500 }],
+        subtotal: 2500,
+        discountAmount: 0,
+        deliveryFee: 0,
+        deliveryDate: null,
+        totalAmount: 2500,
+        currency: 'usd',
+        marketName: 'Atlantic',
+        status: 'pending',
+        paymentIntentId: null,
+        paymentBinding: 'd'.repeat(64),
+        receiptTokenHash: digest(base.receiptToken),
+        receiptExpiresAt: Date.parse('2026-11-21T12:00:00Z'),
+        receiptRevoked: false,
+        createdAt: Date.parse('2026-10-21T12:00:00Z'),
+        emailState: 'pending',
+        emailVersion: 1,
+        emailSentVersion: 0,
+        emailCustomerSentVersion: 0,
+        emailOperationsSentVersion: 0,
+      });
+    }
     for (const receiptToken of [undefined, '', 'b'.repeat(64)]) {
       await assert.rejects(f.api[method]({ ...input, receiptToken }, ctx), e => ['invalid-argument', 'permission-denied'].includes(e.code));
     }
     await assert.rejects(f.api[method]({ ...input, cart: { mushroom: 2 } }, ctx), e => e.code === 'failed-precondition');
     await assert.rejects(f.api[method](input, { auth: { uid: 'other-buyer' } }), e => e.code === 'failed-precondition');
     await assert.rejects(f.api[method](input, { auth: undefined }), e => e.code === 'failed-precondition');
-    assert.equal((await f.api[method](input, ctx)).orderId, result.orderId);
+    assert.equal((await f.api[method](input, ctx)).orderId, orderId);
     assert.equal([...f.records.keys()].filter(k => k.startsWith('orders/')).length, 1);
   }
 });

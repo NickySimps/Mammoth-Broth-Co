@@ -428,6 +428,12 @@ module.exports = function commerce({
           error("permission-denied", "Invalid or expired request capability.");
         return { order: existing.data(), receiptToken: data.receiptToken };
       }
+      // Monthly creation is retired; only the capability-proven exact replay above may return one.
+      if (input.pickupType === "monthly")
+        error("failed-precondition", "Monthly pickup is unavailable; choose one-time market pickup.");
+      // Retire pay-at-pickup creation; capability-proven historical retries above remain available.
+      if (preorder)
+        error("failed-precondition", "Pay-at-pickup is retired; new orders require prepaid card checkout.");
       // Retain capability-proven historical retries above, but never open new delivery/special work.
       if (input.fulfillmentMethod !== "market_pickup")
         error("failed-precondition", "New orders are available for market pickup only.");
@@ -496,6 +502,9 @@ module.exports = function commerce({
       };
     if (order.fulfillmentMethod !== "market_pickup")
       error("failed-precondition", "Historical delivery payment setup requires owner reconciliation; new orders are pickup only.");
+    // Historical monthly recovery replays existing records only; never open new provider work.
+    if (order.pickupType === "monthly")
+      error("failed-precondition", "Historical monthly payment setup requires owner reconciliation; new orders are one-time pickup only.");
     const lease = randomBytes(16).toString("hex");
     await db.runTransaction(async (tx) => {
       const current = (await tx.get(orderRef)).data();

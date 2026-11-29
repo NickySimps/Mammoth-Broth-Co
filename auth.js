@@ -1,5 +1,5 @@
 import { auth, db, authReady } from './store.js';
-import { onAuthStateChanged, getIdTokenResult, GoogleAuthProvider, FacebookAuthProvider, OAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/9.6.1/firebase-auth.js';
+import { onAuthStateChanged, getIdTokenResult, GoogleAuthProvider, FacebookAuthProvider, OAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/9.6.1/firebase-auth.js';
 import { collection, query, where, getDocs } from 'https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js';
 
 function rememberUser(user) {
@@ -23,6 +23,25 @@ export async function signInEmail(email, password, create = false) {
   const result = create ? await createUserWithEmailAndPassword(auth, email, password) : await signInWithEmailAndPassword(auth, email, password);
   rememberUser(result.user);
   return result.user;
+}
+
+// Same response whether or not an account exists, so the form cannot enumerate customers.
+export const PASSWORD_RESET_SENT = 'If an account uses that email, a password reset link is on its way. Check your inbox and spam folder.';
+const RESET_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export async function requestPasswordReset(email) {
+  const address = String(email ?? '').trim();
+  if (address.length > 254 || !RESET_EMAIL.test(address)) throw new Error('Enter the email address you use to sign in, then choose Forgot password.');
+  if (!auth) throw new Error('Firebase Authentication is unavailable. Please try again shortly.');
+  try {
+    await sendPasswordResetEmail(auth, address);
+  } catch (error) {
+    const code = String(error?.code || '');
+    if (code === 'auth/invalid-email') throw new Error('Enter a valid email address.');
+    if (code === 'auth/too-many-requests') throw new Error('Too many reset requests. Please wait a few minutes and try again.');
+    if (code === 'auth/network-request-failed') throw new Error('Could not reach the sign-in service. Check your connection and try again.');
+    if (code !== 'auth/user-not-found') throw new Error('Password reset is unavailable right now. Please try again shortly.');
+  }
+  return PASSWORD_RESET_SENT;
 }
 
 export async function signInProvider(providerName) {

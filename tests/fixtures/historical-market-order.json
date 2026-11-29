@@ -1,0 +1,48 @@
+{
+  "orderId": "e2b96209b3f6c08ff371e60b98bf50708666033bede683452e4f251a25699928",
+  "order": {
+    "requestId": "request-1234567890",
+    "cart": {
+      "mushroom": 1
+    },
+    "customerName": "Alex",
+    "customerEmail": "alex@example.com",
+    "customerUid": null,
+    "fulfillmentMethod": "market_pickup",
+    "marketId": "atlantic",
+    "pickupDate": "2026-10-25",
+    "specialNotes": "",
+    "deliveryAddress": null,
+    "paymentMethod": "pickup",
+    "items": [
+      {
+        "productId": "mushroom",
+        "name": "Mushroom Broth",
+        "price": 2500,
+        "quantity": 1,
+        "itemTotal": 2500
+      }
+    ],
+    "subtotal": 2500,
+    "discountAmount": 0,
+    "totalAmount": 2500,
+    "deliveryFee": 0,
+    "deliveryDate": null,
+    "currency": "usd",
+    "marketName": "Atlantic",
+    "fingerprint": "da477aee3efdc5c8c328fb78d3c27c24c534806b5b8921e69daea7bf290bc3da",
+    "orderName": "Mammoth-e2b96209",
+    "status": "pending",
+    "paymentIntentId": null,
+    "paymentBinding": "cd47f07f807ce3f8cf3760309be5eedeca3a717ed7b6d76c9c9486a2c69fdcb6",
+    "receiptTokenHash": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+    "receiptExpiresAt": 1795262400000,
+    "receiptRevoked": false,
+    "createdAt": 1792670400000,
+    "emailState": "pending",
+    "emailVersion": 1,
+    "emailSentVersion": 0,
+    "emailCustomerSentVersion": 0,
+    "emailOperationsSentVersion": 0
+  }
+}
