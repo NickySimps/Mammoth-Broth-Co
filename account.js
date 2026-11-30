@@ -1,4 +1,4 @@
-import { signInEmail, signInProvider, logout, watchUser, getUserOrders } from './auth.js?v=3';
+import { signInEmail, signInProvider, logout, watchUser, getUserOrders, requestPasswordReset } from './auth.js?v=4';
 const authCard = document.getElementById('auth-card');
 const ordersCard = document.getElementById('orders-card');
 const message = document.getElementById('auth-message');
@@ -76,5 +76,13 @@ document.getElementById('orders-list').addEventListener('click', event => {
 form.addEventListener('submit', async event => { event.preventDefault(); setMessage('Opening your ledger…'); try { const user = await signInEmail(form.elements['auth-email'].value.trim(), form.elements['auth-password'].value); await renderOrders(user); setMessage(''); } catch (error) { setMessage(error.message || 'Sign in did not work.'); } });
 document.getElementById('create-account').addEventListener('click', async () => { setMessage('Creating your account…'); try { const user = await signInEmail(form.elements['auth-email'].value.trim(), form.elements['auth-password'].value, true); await renderOrders(user); setMessage(''); } catch (error) { setMessage(error.message || 'Account creation did not work.'); } });
 document.querySelectorAll('[data-provider]').forEach(button => button.addEventListener('click', async () => { setMessage(`Connecting to ${button.dataset.provider}…`); try { const user = await signInProvider(button.dataset.provider); await renderOrders(user); setMessage(''); } catch (error) { setMessage(error.message || 'Provider sign-in did not work.'); } }));
+const resetButton = document.getElementById('reset-password');
+resetButton?.addEventListener('click', async () => {
+  if (resetButton.disabled) return;
+  resetButton.disabled = true;
+  setMessage('Sending a reset link…');
+  try { setMessage(await requestPasswordReset(form.elements['auth-email'].value)); setTimeout(() => { resetButton.disabled = false; }, 30000); }
+  catch (error) { setMessage(error.message || 'Password reset did not work.'); resetButton.disabled = false; form.elements['auth-email'].focus?.(); }
+});
 document.getElementById('logout-button').addEventListener('click', async () => { await logout(); renderOrders(null); });
 watchUser(user => renderOrders(user).catch(error => setMessage(error.message || 'Could not load your orders.')));

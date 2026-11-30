@@ -105,13 +105,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const navigationType = window.performance?.getEntriesByType('navigation')[0]?.type;
     const freshArrival = navigationType !== 'reload' && navigationType !== 'back_forward';
     let accountTarget = null;
+    const accountAnchored = ['#auth-card', '#orders-card'].includes(window.location.hash);
     let interacted = false;
     ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(type => window.addEventListener(type, () => { interacted = true; }, { once: true, passive: true }));
     const alignArrival = () => {
         if (!freshArrival || interacted) return;
         let id;
         try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
-        if (currentPage === 'account') id = accountTarget || (document.getElementById('auth-card')?.hidden ? 'orders-card' : 'auth-card');
+        // Only an explicit account anchor (e.g. the Sign in link) lands on a panel;
+        // a bare /account load keeps the banner, h1 and natural Tab order.
+        if (currentPage === 'account') id = accountAnchored ? accountTarget || (document.getElementById('auth-card')?.hidden ? 'orders-card' : 'auth-card') : '';
         if (id) scrollToSection(id);
     };
     window.addEventListener('mammoth-account-ready', event => {
@@ -119,7 +122,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (currentPage !== 'account' || !['auth-card', 'orders-card'].includes(nextTarget) || nextTarget === accountTarget) return;
         const previousTarget = accountTarget;
         accountTarget = nextTarget;
-        if ((freshArrival && !interacted) || previousTarget) {
+        if ((freshArrival && !interacted && accountAnchored) || previousTarget) {
             window.history.replaceState(null, '', `#${nextTarget}`);
             scrollToSection(nextTarget);
         }

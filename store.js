@@ -23,7 +23,11 @@ if (typeof COMMERCE_APP_CHECK_SITE_KEY === 'string' && /^6[A-Za-z0-9_-]{39}$/.te
     try {
         commerceAppCheck = initializeAppCheck(app, {
             provider: new ReCaptchaEnterpriseProvider(COMMERCE_APP_CHECK_SITE_KEY),
-            isTokenAutoRefreshEnabled: true
+            // Attest on demand only. With 9.6.1 auto-refresh, every page load performs an
+            // exchange and a rejected exchange leaves an unhandled 'cancelled' refresher
+            // promise. Creation still awaits a real token below and the creation callables
+            // enforce App Check server-side, so attestation is not weakened.
+            isTokenAutoRefreshEnabled: false
         });
     } catch { /* Creation fails closed; catalog and receipt reads stay available. */ }
 }

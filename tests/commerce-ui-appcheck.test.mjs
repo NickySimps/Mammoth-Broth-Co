@@ -53,7 +53,8 @@ test('Enterprise App Check initializes the same app before Firebase services and
   assert.equal(init.type, 'init');
   assert.equal(init.sameApp, h.app);
   assert.equal(init.options.provider.siteKey, key);
-  assert.equal(init.options.isTokenAutoRefreshEnabled, true);
+  // On-demand attestation: no page-load exchange; creation still awaits a real token.
+  assert.equal(init.options.isTokenAutoRefreshEnabled, false);
   for (const name of ['createPreorder', 'createPaymentIntent']) {
     await h.context[name]({ receiptToken: 'client-proof' });
     const events = h.events.slice(-2);
