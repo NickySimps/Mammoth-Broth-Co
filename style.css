@@ -1044,6 +1044,20 @@ main p, main li, main h1, main h2, main h3, main h4 { color: inherit; }
   .metric-grid { grid-template-columns: 1fr; }
 }
 
+/* Keep shop controls visible and tappable above fixed mobile affordances. */
+@media (max-width: 600px) {
+  .product-image-wrap { min-height: 38px; margin: 0 0 4px; }
+  .product-image-wrap .product-badge { position: static; display: inline-flex; max-width: 100%; overflow-wrap: normal; }
+  main h1, main h2, main h3 { overflow-wrap: normal; word-break: normal; hyphens: manual; }
+  body { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  nav.active { max-height: calc(100dvh - var(--market-banner-height, 0px) - 24px); }
+  .floating-buttons-container { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .float-btn { width: 48px; height: 48px; }
+  .floating-buttons-container.scrolled .floating-cart { left: calc(100% - 48px); }
+  body:has(#order-section:target) .floating-buttons-container { display: none; }
+  .fulfillment-options label { min-height: 44px; padding: 10px 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
   .reveal-on-scroll { opacity: 1; transform: none; }

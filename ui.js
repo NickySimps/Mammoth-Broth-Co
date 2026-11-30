@@ -1,6 +1,7 @@
 import { calculateCartTotal } from './store.js';
 import { pickupDateOptions } from './commerce-ui.mjs';
 import { resolveProductImage, resolveProductImages } from './product-images.mjs';
+import { galleryMarkup, enhanceGallery } from './product-gallery.mjs';
 
 const productListEl = document.getElementById('product-list');
 const marketSelectEl = document.getElementById('market-select');
@@ -14,21 +15,24 @@ export function renderProducts(products, addToCartCallback) {
         card.className = 'panel-primitive product-card';
         const gallery = resolveProductImages(product);
         card.innerHTML = `
-            <div class="product-gallery" role="region" aria-label="${product.name} product photos" tabindex="0">${gallery.map((image, index) => `<figure class="product-gallery-slide"><img src="${image.src}" alt="${image.alt}" class="product-image" ${index ? 'loading="lazy"' : 'fetchpriority="high"'}></figure>`).join('')}</div>
+            ${galleryMarkup(product.name, gallery)}
             <div class="product-image-wrap">${unavailable ? '<span class="product-badge">Batch spoken for</span>' : '<span class="product-badge product-badge-available">Small batch</span>'}</div>
             <h3 class="font-caveman">${product.name}</h3>
             <p class="product-description">${product.description}</p>
             <div class="product-story" aria-label="Batch details"><span>Small-batch broth</span><span>Made for pickup</span></div>
             <p class="product-price"><span>$${(product.price / 100).toFixed(2)}</span> <small>per jar</small></p>
             ${product.stockMessage ? `<p class="stock-message">${product.stockMessage}</p>` : ''}
+            <a class="ingredients-link" href="./jar.html#ingredients">Ingredients &amp; allergens · 32 oz jars</a>
             <div class="quantity-selector" aria-label="Quantity for ${product.name}">
                 <button class="btn-quantity-change" aria-label="Decrease ${product.name} quantity" data-id="${product.id}" data-change="-1" ${unavailable ? 'disabled' : ''}>−</button>
-                <input type="number" class="quantity-input" aria-label="${product.name} quantity" data-id="${product.id}" value="1" min="1" ${unavailable ? 'disabled' : ''}>
+                <input type="number" class="quantity-input" aria-label="${product.name} quantity" aria-describedby="quantity-error-${product.id}" data-id="${product.id}" value="1" min="1" max="12" step="1" inputmode="numeric" ${unavailable ? 'disabled' : ''}>
                 <button class="btn-quantity-change" aria-label="Increase ${product.name} quantity" data-id="${product.id}" data-change="1" ${unavailable ? 'disabled' : ''}>+</button>
             </div>
-            <button class="add-to-cart-btn btn-primitive font-caveman" data-id="${product.id}" ${unavailable ? 'disabled' : ''}>${unavailable ? 'Batch spoken for' : 'Add to cache'}</button>
+            <p id="quantity-error-${product.id}" class="field-error" role="alert" hidden></p>
+            <button class="add-to-cart-btn btn-primitive font-caveman" data-id="${product.id}" ${unavailable ? 'disabled' : ''}>${unavailable ? 'Batch spoken for' : 'Add to cart'}</button>
         `;
         productListEl.appendChild(card);
+        enhanceGallery(card.querySelector?.('.product-gallery'));
     });
 
     // Add event listeners to the buttons

@@ -188,10 +188,32 @@ function updateCartUI() {
   try { localStorage.setItem('mammothCart', JSON.stringify(cart)); } catch { console.warn('Cart could not be cached on this device.'); }
   updateCartSummary(cart, products, updateCart, promotion);
 }
+function setQuantityError(productId, message) {
+  const error = document.getElementById(`quantity-error-${productId}`);
+  if (!error) return;
+  error.textContent = message || '';
+  error.hidden = !message;
+}
+function clearCartErrors(productId) {
+  setQuantityError(productId, '');
+  const message = document.getElementById('payment-message');
+  if (/jar|quantity|cart/i.test(message?.textContent || '')) {
+    window.clearTimeout(showMessage.timeout);
+    message.classList.add('hidden');
+    message.textContent = '';
+  }
+}
 function handleAddToCart(productId, quantity) {
-  if (!Number.isInteger(quantity) || quantity < 1) { showMessage('Choose a positive whole number of jars.'); return; }
-  if (totalJars() + quantity > 12) { showMessage('You cannot add more than 12 jars to your order.'); return; }
+  if (!Number.isInteger(quantity) || quantity < 1) { setQuantityError(productId, 'Enter a whole number of jars, 1 or more.'); showMessage('Choose a positive whole number of jars.'); return; }
+  if (totalJars() + quantity > 12) {
+    const remaining = Math.max(0, 12 - totalJars());
+    const message = remaining ? `Maximum order limit is 12 jars. You can add up to ${remaining} more.` : 'Maximum order limit is 12 jars. Your cart is full.';
+    setQuantityError(productId, message);
+    showMessage(`${message} Reduce your quantity and try again.`, 10000);
+    return;
+  }
   cart[productId] = (cart[productId] || 0) + quantity;
+  clearCartErrors(productId);
   updateCartUI();
 }
 function updateCart(productId, change) {
