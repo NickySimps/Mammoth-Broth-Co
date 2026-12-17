@@ -1,3 +1,4 @@
+import * as helpers from '../customer-orders.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -7,11 +8,11 @@ const base = { id: 'order-1', items: [], totalAmount: 2500, fulfillmentMethod: '
 async function accountHtml(order) {
   const elements = new Map();
   const node = id => {
-    if (!elements.has(id)) elements.set(id, { innerHTML: '', addEventListener() {} });
+    if (!elements.has(id)) elements.set(id, { innerHTML: '', toggleAttribute() {}, addEventListener() {} });
     return elements.get(id);
   };
-  const context = vm.createContext({ document: { getElementById: node, querySelectorAll: () => [] }, window: {}, getUserOrders: async () => [order], watchUser() {} });
-  vm.runInContext(readFileSync(new URL('../account.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, ''), context);
+  const context = vm.createContext({ ...helpers, document: { getElementById: node, querySelectorAll: () => [] }, window: {}, getUserOrders: async () => [order], watchUser() {} });
+  vm.runInContext(readFileSync(new URL('../account.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, ''), context);
   await context.renderOrders({ uid: 'account-1' });
   return node('orders-list').innerHTML;
 }

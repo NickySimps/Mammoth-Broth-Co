@@ -1,3 +1,4 @@
+import { mountBusiness } from './business-dashboard.mjs';
 import { getAllOrders, watchUser, isAdmin } from './auth.js?v=3';
 import { reviewSpecialOrder, retryOrderEmail } from './store.js';
 import { buildSpecialReview } from './commerce-ui.mjs';
@@ -24,6 +25,8 @@ function fulfillmentLabel(order) {
 
 function renderDashboard(orders) {
   renderSpecialReviews(orders);
+  const report = document.getElementById('business-report');
+  if (report && report.isConnected) mountBusiness(report, orders);
   const total = orders.reduce((sum, order) => sum + Number(order.totalAmount || order.total || 0), 0);
   document.getElementById('order-count').textContent = orders.length;
   document.getElementById('revenue-total').textContent = money(total);

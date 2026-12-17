@@ -18,6 +18,7 @@ await context.renderOrders(null);
 finish([{ id: 'previous-order', customerName: 'Previous customer', productSummary: 'Private previous order', items: [] }]);
 await pending;
 assert.equal(node('orders-list').innerHTML, '', 'A signed-out user must not retain a previous account order response');
-assert.equal(context.window.__mammothOrders.size, 0);
+assert.equal(context.window.__mammothOrders, undefined);
+assert.equal(vm.runInContext('privateOrders.size',context),0);
 assert.equal(node('orders-card').hidden, true);
 console.log('account session lifecycle regression tests passed');

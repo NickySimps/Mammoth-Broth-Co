@@ -1,0 +1,8 @@
+#business-report {min-width:0;overflow-wrap:anywhere;margin:1rem 0}
+#business-report pre {white-space:pre-wrap;font:inherit;line-height:1.65}
+#business-report :is(button,select) {max-width:100%;min-height:44px;font:inherit;padding:.6rem;margin:.4rem .4rem .4rem 0;border:1px solid;border-radius:.5rem;color:#231709;background:#ffe4ac}
+@media print {
+ body:has(#business-report) * {visibility:hidden}
+ #business-report pre {visibility:visible;position:absolute;inset:0 auto auto 0;width:100%;background:white;color:black}
+ body:has(#business-report) .dashboard-shell > :not(#business-report), #business-report > :not(pre){display:none}
+}

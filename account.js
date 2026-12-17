@@ -1,4 +1,7 @@
-import { signInEmail, signInProvider, logout, watchUser, getUserOrders, requestPasswordReset } from './auth.js?v=4';
+let accountUser = null, privateOrders = new Map();
+import { getCurrentUser, signInEmail, signInProvider, logout, watchUser, getUserOrders, requestPasswordReset } from './auth.js?v=4';
+import { getProducts } from './store.js';
+import { prepareCustomerReorder, pickupCalendar, eligiblePickup, monthlyManagementEnabled } from './customer-orders.mjs';
 const authCard = document.getElementById('auth-card');
 const ordersCard = document.getElementById('orders-card');
 const message = document.getElementById('auth-message');
@@ -41,36 +44,67 @@ async function renderOrders(user) {
   const currentSession = ++orderSession;
   const list = document.getElementById('orders-list');
   list.innerHTML = '';
-  window.__mammothOrders = new Map();
+  privateOrders = new Map();
   if (!user) {
+    accountUser = null;
     authCard.hidden = false; ordersCard.hidden = true;
     window.dispatchEvent?.(new CustomEvent('mammoth-account-ready', { detail: { target: 'auth-card' } }));
     return;
   }
   authCard.hidden = true; ordersCard.hidden = false;
+  accountUser = user;
   window.dispatchEvent?.(new CustomEvent('mammoth-account-ready', { detail: { target: 'orders-card' } }));
   const orders = await getUserOrders(user);
   if (currentSession !== orderSession) return;
-  window.__mammothOrders = new Map(orders.map(order => [order.id || order.orderName, order]));
+  privateOrders = new Map(orders.map(order => [order.id || order.orderName, order]));
+  const favoriteKey = `mammothFavorites:${user.uid}`;
+  let favorites = [];
+  try { favorites = JSON.parse(localStorage.getItem(favoriteKey) || '[]'); } catch { favorites = []; }
+  if (!Array.isArray(favorites)) favorites = [];
   list.innerHTML = orders.length ? orders.map(order => {
     const key = order.id || order.orderName;
     const items = Array.isArray(order.items) ? order.items : [];
     const canReorder = items.some(item => item.productId && Number(item.quantity) > 0);
-    return `<article class="order-card"><div><span class="status-pill">${escapeHtml(orderStatus(isSpecial(order) && (!order.status || order.status === 'pending') ? 'awaiting_approval' : order.status))}</span><h3 class="font-caveman">${escapeHtml(order.orderName || order.id || 'Mammoth preorder')}</h3><p>${escapeHtml(order.productSummary || items.map(item => `${item.quantity} × ${item.name}`).join(', '))}</p><p class="order-meta">${fulfillmentDetails(order)}</p><p class="order-meta"><strong>Payment</strong> ${escapeHtml(paymentStatus(order))}</p>${canReorder ? `<button type="button" class="btn-primitive reorder-button" data-reorder="${escapeHtml(key)}">Reorder these broths</button>` : ''}</div><strong aria-label="Order total ${money(order.totalAmount ?? order.total)}">${money(order.totalAmount ?? order.total)}</strong></article>`;
+    const validPickup = eligiblePickup(order);
+    return `<article class="order-card"><div><span class="status-pill">${escapeHtml(orderStatus(isSpecial(order) && (!order.status || order.status === 'pending') ? 'awaiting_approval' : order.status))}</span><h3 class="font-caveman">${escapeHtml(order.orderName || order.id || 'Mammoth preorder')}</h3><p>${escapeHtml(order.productSummary || items.map(item => `${item.quantity} × ${item.name}`).join(', '))}</p><p class="order-meta">${fulfillmentDetails(order)}</p><p class="order-meta"><strong>Payment</strong> ${escapeHtml(paymentStatus(order))}</p>${canReorder ? `<button type="button" class="btn-primitive reorder-button" data-reorder="${escapeHtml(key)}">Review reorder at current prices</button>` : ''}${validPickup ? `<button type="button" class="button-link" data-calendar="${escapeHtml(key)}">Add valid pickup to calendar</button>` : ''}${items.filter(item => item.productId).map(item => `<button type="button" class="button-link" data-favorite="${escapeHtml(item.productId)}">${favorites.includes(item.productId) ? '★ Favorited' : '☆ Favorite'} ${escapeHtml(item.name)}</button>`).join('')}</div><strong aria-label="Order total ${money(order.totalAmount ?? order.total)}">${money(order.totalAmount ?? order.total)}</strong></article>`;
   }).join('') : '<div class="empty-state"><p>No past preorders yet.</p><a href="./shop.html">Start with the next market</a></div>';
+  document.getElementById('monthly-management-link')?.toggleAttribute('hidden', !monthlyManagementEnabled());
 }
 
-document.getElementById('orders-list').addEventListener('click', event => {
-  const button = event.target.closest('[data-reorder]');
-  if (!button) return;
-  const order = window.__mammothOrders?.get(button.dataset.reorder);
-  const cart = {};
-  (order?.items || []).forEach(item => {
-    if (item.productId && Number.isInteger(Number(item.quantity)) && Number(item.quantity) > 0) cart[item.productId] = Number(item.quantity);
-  });
-  if (!Object.keys(cart).length) return;
-  localStorage.setItem('mammothCart', JSON.stringify(cart));
-  window.location.href = './shop.html';
+document.getElementById('orders-list').addEventListener('click', async event => {
+  const button = event.target.closest('[data-reorder], [data-calendar], [data-favorite]');
+  if (!button || !accountUser?.uid || getCurrentUser()?.uid !== accountUser.uid) return;
+  const session = orderSession;
+  if (button.dataset.favorite) {
+    const user = accountUser;
+    if (!user?.uid) return;
+    const key = `mammothFavorites:${user.uid}`;
+    let favorites = [];
+    try { favorites = JSON.parse(localStorage.getItem(key) || '[]'); } catch { favorites = []; }
+    if (!Array.isArray(favorites)) favorites = [];
+    favorites = favorites.includes(button.dataset.favorite) ? favorites.filter(id => id !== button.dataset.favorite) : [...favorites, button.dataset.favorite];
+    try { localStorage.setItem(key, JSON.stringify(favorites)); } catch { window.alert('Favorites require device storage.'); return; }
+    button.textContent = `${favorites.includes(button.dataset.favorite) ? '★ Favorited' : '☆ Favorite'} ${button.textContent.replace(/^[★☆] (Favorited|Favorite) /, '')}`;
+    return;
+  }
+  const order = privateOrders?.get(button.dataset.reorder || button.dataset.calendar);
+  if (!order) return;
+  if (button.dataset.calendar) {
+    try {
+      const blob = new Blob([pickupCalendar(order)], { type: 'text/calendar;charset=utf-8' });
+      const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = 'mammoth-pickup.ics'; link.click(); URL.revokeObjectURL(link.href);
+    } catch (error) { setMessage(error.message); }
+    return;
+  }
+  try {
+    const products = await getProducts();
+    if (session !== orderSession || !accountUser || accountUser.uid !== getCurrentUser()?.uid) return;
+    const review = prepareCustomerReorder(order, accountUser?.uid, products);
+    const details = review.items.map(item => `${item.quantity} × ${item.name} — ${money(item.price)} each`).join('\n');
+    if (!window.confirm(`Review reorder using current catalog prices:\n${details}\n\nCurrent subtotal: ${money(review.total)}\n\nReplace your shop cart with these items? Pickup date and market must be selected again.`)) return;
+    localStorage.setItem('mammothCart', JSON.stringify(review.cart));
+    window.location.href = './shop.html#order-section';
+  } catch (error) { if (session === orderSession) window.alert(error.message || 'Could not prepare this reorder.'); }
 });
 
 form.addEventListener('submit', async event => { event.preventDefault(); setMessage('Opening your ledger…'); try { const user = await signInEmail(form.elements['auth-email'].value.trim(), form.elements['auth-password'].value); await renderOrders(user); setMessage(''); } catch (error) { setMessage(error.message || 'Sign in did not work.'); } });

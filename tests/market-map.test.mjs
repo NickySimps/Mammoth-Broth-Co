@@ -25,10 +25,10 @@ test('each market has an accessible clickable map link with exact-address direct
   assert.equal((markets.match(/rel="noopener noreferrer"/g) || []).length, 4);
 });
 
-test('Ponte Vedra schedule reflects the requested Friday 10 AM–1 PM time', () => {
+test('Ponte Vedra schedule reflects the organizer Friday 10 AM–2 PM time', () => {
   const ponte = markets.match(/<article class="market-card"[^>]*data-market="ponte"[\s\S]*?<\/article>/)?.[0];
   assert.ok(ponte);
-  assert.match(ponte, /10 AM–1 PM/);
+  assert.match(ponte, /10 AM–2 PM/);
 });
 
 test('home and markets pages visibly use local optimized broth photography', () => {
